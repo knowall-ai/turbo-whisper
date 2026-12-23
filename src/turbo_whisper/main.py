@@ -1116,9 +1116,7 @@ class TurboWhisper:
         self._held_recording = False
         self._live = None
         self._processing = False
-        self._queue = (
-            SerialWorker() if self.config.options.rapid_recordings is True else None
-        )
+        self._queue = SerialWorker() if self.config.options.rapid_recordings is True else None
         self._pending = 0
         self._overlap = False
 
