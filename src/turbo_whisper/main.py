@@ -750,7 +750,10 @@ class RecordingWindow(QWidget):
                     name = src["description"]
                     display = f"{name} (48000Hz)"
                     self.mic_combo.addItem(display, idx)
-                    if self.config.input_device_index in (src["id"], idx):
+                    if self.config.input_device_index == idx or (
+                        str(self.config.input_device_index).isdecimal()
+                        and self.config.input_device_name == display
+                    ):
                         self.mic_combo.setCurrentIndex(self.mic_combo.count() - 1)
                 return
 

@@ -2,6 +2,7 @@
 
 import io
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -120,6 +121,16 @@ class AudioRecorder:
 
         selected = self.config.input_device_index
         if sys.platform.startswith("linux") and isinstance(selected, str):
+            if selected.isdecimal():
+                # Legacy IDs are recycled by the sound server after a restart.
+                matches = [
+                    src["name"]
+                    for src in get_pipewire_sources()
+                    if f'{src["description"]} (48000Hz)' == self.config.input_device_name
+                ]
+                if len(matches) != 1:
+                    raise OSError("Reselect your microphone and save settings")
+                selected = matches[0]
             if not shutil.which("parec"):
                 raise OSError("Install parec or select System Default")
             command = [
@@ -164,7 +175,7 @@ class AudioRecorder:
                 if process:
                     data = process.stdout.read(self._read_size * self.config.channels * 2)
                     if not data:
-                        if self.is_recording and isinstance(process.poll(), int):
+                        if self.is_recording:
                             self._read_failed = True
                         break
                 else:
@@ -193,35 +204,47 @@ class AudioRecorder:
         """Stop recording and return WAV data."""
         self.is_recording = False
 
-        if self._process:
-            self._process.terminate()
-            try:
-                self._process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                self._process.kill()
-                self._process.wait(timeout=1)
-        if self._record_thread:
-            self._record_thread.join(timeout=2)
-            if self._record_thread.is_alive():
-                raise RuntimeError("Microphone did not stop cleanly")
-        if self._process:
-            self._process.stdout.close()
-            self._process = None
-        if self.stream:
-            stream, self.stream = self.stream, None
-            try:
+        process, self._process = self._process, None
+        stream, self.stream = self.stream, None
+        try:
+            if process:
+                if process.poll() is not None:
+                    self._read_failed = True
+                else:
+                    process.terminate()
+                try:
+                    code = process.wait(timeout=1)
+                    if code not in (0, -signal.SIGTERM):
+                        self._read_failed = True
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=1)
+                    self._read_failed = True
+            if self._record_thread:
+                self._record_thread.join(timeout=2)
+                if self._record_thread.is_alive():
+                    if stream:
+                        stream.stop_stream()
+                    self._record_thread.join(timeout=1)
+                    raise RuntimeError("Microphone did not stop cleanly")
+            if stream and not self._read_failed:
                 # Snapshot once. Never chase samples arriving after release.
                 available = stream.get_read_available()
-                if not self._read_failed and isinstance(available, int) and available > 0:
-                    try:
+                try:
+                    if available > 0:
                         self.frames.append(stream.read(available, exception_on_overflow=True))
-                    except OSError as error:
-                        if error.errno != pyaudio.paInputOverflowed:
-                            raise
-                        self.overflows += 1
-                stream.stop_stream()
-            finally:
+                except OSError as error:
+                    if error.errno != pyaudio.paInputOverflowed:
+                        raise
+                    # Some PyAudio versions already closed the stream here.
+                    self.overflows += 1
+                else:
+                    stream.stop_stream()
+        finally:
+            if stream:
                 stream.close()
+            if process:
+                process.stdout.close()
         if self._read_failed:
             raise OSError("Microphone stream interrupted")
 
@@ -236,6 +259,10 @@ class AudioRecorder:
 
     def cleanup(self) -> None:
         """Clean up audio resources."""
-        if self.stream or self._process:
-            self.stop()
-        self.audio.terminate()
+        try:
+            if self.stream or self._process:
+                self.stop()
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pass  # Discard interrupted capture on quit.
+        finally:
+            self.audio.terminate()

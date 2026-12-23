@@ -18,6 +18,7 @@ class RecorderTests(unittest.TestCase):
         recorder.audio.get_sample_size.return_value = 2
         samples = b"\x00\x80" * 256  # Full-scale negative PCM
         stream = audio.return_value.open.return_value
+        stream.get_read_available.return_value = 0
         stream.read.return_value = samples
         levels = []
 
@@ -39,6 +40,7 @@ class RecorderTests(unittest.TestCase):
         with patch("turbo_whisper.recorder.pyaudio.PyAudio"):
             recorder = AudioRecorder(Config())
         stream = recorder.audio.open.return_value
+        stream.get_read_available.return_value = 0
         stream.read.side_effect = [
             OSError(pyaudio.paInputOverflowed, "input overflow"),
             b"\x00\x00" * 256,
