@@ -55,6 +55,7 @@ from .icons import (
     get_tray_icon,
 )
 from .recorder import AudioRecorder
+from .review import ClipReview
 from .typer import Typer
 from .waveform import DictationOrb, WaveformWidget
 from .window import WindowDetector
@@ -942,6 +943,12 @@ class RecordingWindow(QWidget):
             label.setToolTip(text)  # Full text on hover
             layout.addWidget(label, stretch=1)
 
+            if self.config.options.polish_model:
+                review = QPushButton("Review")
+                review.setStyleSheet("color: #c4b5fd; background: transparent; padding: 2px;")
+                review.clicked.connect(lambda checked, t=text: self._review_clip(t))
+                layout.addWidget(review)
+
             # Copy button
             copy_btn = QPushButton()
             copy_btn.setIcon(get_copy_icon(14, "#888"))
@@ -990,6 +997,11 @@ class RecordingWindow(QWidget):
             item.setSizeHint(widget.sizeHint())
             self.history_list.addItem(item)
             self.history_list.setItemWidget(item, widget)
+
+    def _review_clip(self, text: str) -> None:
+        dialog = ClipReview(self.config, text, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _copy_history_item(self, text: str) -> None:
         """Copy a history item to clipboard."""

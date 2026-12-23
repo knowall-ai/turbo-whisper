@@ -38,6 +38,8 @@ class Options:
     show_focused_window: bool = False
     push_to_talk: bool = False
     wayland_evdev: bool = False
+    polish_url: str = "http://127.0.0.1:8080/v1/chat/completions"
+    polish_model: str = ""
     x11_grab: bool = False
     x11_paste_mode: bool = False
     x11_paste_hotkey: list[str] = field(default_factory=lambda: ["ctrl", "v"])
