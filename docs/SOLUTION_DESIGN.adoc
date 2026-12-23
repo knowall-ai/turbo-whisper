@@ -21,7 +21,7 @@
 |✅ Qt flags
 
 |**Linux X11**
-|✅ PyAutoGUI/evdev
+|✅ xdotool/evdev/XTEST
 |✅ pynput
 |✅ PyAudio
 |✅ Qt flags
@@ -148,11 +148,11 @@ Without this package, PyAudio will access raw ALSA devices which bypass PipeWire
 
 === Current Implementation
 
-Turbo Whisper uses **PyAutoGUI** for Windows/macOS and **evdev** for Linux:
+Turbo Whisper selects the typing method by platform.
 
 * **Windows/macOS**: PyAutoGUI - pure Python, simple API, works everywhere
 * **Linux**: evdev (python-evdev) - creates a virtual keyboard via `/dev/uinput`, works on both X11 and Wayland
-* **Fallback**: PyAutoGUI on X11, then clipboard if all else fails
+* On X11, Turbo Whisper tries xdotool first, then evdev if xdotool is unavailable, then XTEST through python-xlib if neither is available. If typing fails, it offers the text via the clipboard.
 
 Before simulating keystrokes, Turbo Whisper replaces line breaks and tabs with spaces.
 This keeps a transcript from submitting or queuing a terminal prompt with Enter or Tab.

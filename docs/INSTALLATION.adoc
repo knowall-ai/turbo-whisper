@@ -63,6 +63,22 @@ No additional system dependencies required. PyAudio wheels are available on PyPI
 
 == Installation Methods
 
+[[linux-xlib-upgrade]]
+=== Upgrading an existing Linux virtual environment
+
+Older Linux source installs could contain both PyPI packages `python3-xlib`
+and `python-xlib`. They wrote to the same files. Removing one can leave the
+other incomplete, causing missing X11 shortcuts or a `FamilyServerInterpreted`
+error.
+
+For an existing uv checkout, run `uv sync --reinstall-package python-xlib`
+once after updating. Include your usual extras. This restores the shared files
+even if a previous sync already removed the conflicting package.
+
+For pip, create a fresh virtual environment for the updated source and follow
+the pip instructions below. Fresh installs and system packages need no repair.
+Keep the Debian package named `python3-xlib` installed.
+
 === Using uv (Recommended)
 
 https://docs.astral.sh/uv/[uv] is a fast Python package manager.

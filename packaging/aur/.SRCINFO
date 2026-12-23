@@ -17,7 +17,6 @@ pkgbase = turbo-whisper
 	depends = python-httpx
 	depends = python-pynput
 	depends = python-xlib
-	depends = python-pyautogui
 	depends = python-evdev
 	depends = portaudio
 	depends = xdotool
