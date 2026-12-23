@@ -57,7 +57,15 @@ def test_unknown_fields_survive_a_private_atomic_save(tmp_path):
             assert path.stat().st_mode & 0o077 == 0
 
 
-@pytest.mark.parametrize("key", ["transcription_backend", "transcription-backend"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "transcription_backend",
+        "transcription-backend",
+        " transcription_backend",
+        "transcriptionBackend",
+    ],
+)
 def test_local_profile_never_sends_dictation_to_remote(tmp_path, key):
     from turbo_whisper.api import WhisperAPIError
 
@@ -114,3 +122,36 @@ def test_unknown_option_keeps_valid_shortcuts_but_blocks_uploads(tmp_path):
         config = Config.load()
         assert config.options.push_to_talk is True
         assert not config.uses_remote_api()
+
+
+@pytest.mark.parametrize("backend", ["local", "whisper_cpp"])
+@pytest.mark.parametrize("replacement", [None, "{}", '{"push_to_talk":true}'])
+def test_offline_profile_requires_explicit_opt_in_after_options_loss(
+    tmp_path, monkeypatch, backend, replacement
+):
+    from turbo_whisper.api import WhisperAPIError
+
+    monkeypatch.setattr(Config, "get_config_path", lambda: tmp_path / "config.json")
+    path = tmp_path / "options.json"
+    path.write_text(json.dumps({"transcription_backend": backend}))
+    assert Config.load().options.transcription_backend == backend
+    if replacement is None:
+        path.unlink()
+    else:
+        path.write_text(replacement)
+    with patch("httpx.Client") as http:
+        with pytest.raises(WhisperAPIError, match="No audio sent"):
+            WhisperClient(Config.load()).transcribe_sync(b"sample")
+        http.assert_not_called()
+    path.write_text('{"transcription_backend": "api"}')
+    assert Config.load().uses_remote_api()
+    path.unlink()
+    assert Config.load().uses_remote_api()
+
+
+def test_unusable_offline_marker_cannot_enable_api(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "get_config_path", lambda: tmp_path / "config.json")
+    (tmp_path / "offline-only").mkdir()
+    for backend in ["local", "api"]:
+        (tmp_path / "options.json").write_text(json.dumps({"transcription_backend": backend}))
+        assert not Config.load().uses_remote_api()

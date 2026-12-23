@@ -18,8 +18,8 @@ The default device is CPU with int8 computation.
 
 Use whisper-cli v1.9.6 or newer with your existing GGML model. GPU mode
 requires a build supporting `--device`. CPU mode omits the device flag.
-The CLI uses mono
-16 kHz PCM and a private temporary directory. CPU is the default.
+Turbo Whisper pipes mono 16 kHz PCM audio to the CLI and reads the JSON
+response directly. The adapter creates no temporary WAV or transcript files. CPU is the default.
 Set `whisper_cpp_use_gpu` and `whisper_cpp_require_gpu` to true to require GPU initialization.
 
 ```json
@@ -32,7 +32,12 @@ transcription until corrected. Existing API profiles without local settings
 can still omit the backend.
 
 Click **Test** to transcribe the sample with the selected backend.
-Local errors never retry on the remote API. To deliberately resume remote
+Local errors never retry on the remote API. Loading a local backend creates
+an empty `offline-only` file beside `options.json`. Keep that file with your
+profile. If the options disappear, transcription stops until you restore them
+or explicitly select the API. The marker contains no speech or credentials.
+
+To deliberately resume remote
 transcription, verify the endpoint first and set `transcription_backend` to
 `api` in options.json. If an older fork stored a local `transcription_backend`
 in config.json, remove that legacy field too. Restart after editing.

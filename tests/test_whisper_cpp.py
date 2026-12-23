@@ -5,7 +5,6 @@ import os
 import subprocess
 import wave
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import Mock
 
 import httpx
@@ -42,14 +41,16 @@ def cpp(monkeypatch, tmp_path):
     monkeypatch.setattr(whisper_cpp.shutil, "which", lambda value: "/synthetic/whisper-cli")
 
     def run(command, **kwargs):
-        audio = Path(command[command.index("-f") + 1])
-        assert audio.read_bytes() == wav()
+        assert command[command.index("-f") + 1] == "-"
+        assert command[command.index("-of") + 1] == "-"
+        assert kwargs["input"] == wav()
         assert kwargs["timeout"] == 120
-        Path(command[command.index("-of") + 1] + ".json").write_text(
-            json.dumps({"transcription": [{"text": " Hello,"}, {"text": " world. "}]})
-        )
+        output = {"transcription": [{"text": " Hello,"}, {"text": " world. "}]}
         return subprocess.CompletedProcess(
-            command, 0, "", "whisper_backend_init_gpu: using Vulkan0 backend\n"
+            command,
+            0,
+            json.dumps(output).encode(),
+            b"whisper_backend_init_gpu: using Vulkan0 backend\n",
         )
 
     runner = Mock(side_effect=run)
@@ -61,7 +62,7 @@ def cpp(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
-def test_cpp_transcription_and_temporary_file_cleanup(cpp, asynchronous):
+def test_cpp_transcription_uses_pipes_only(cpp, asynchronous):
     config, runner = cpp
     client = WhisperClient(config)
     text = asyncio.run(client.transcribe(wav())) if asynchronous else client.transcribe_sync(wav())
@@ -71,13 +72,13 @@ def test_cpp_transcription_and_temporary_file_cleanup(cpp, asynchronous):
     assert command[command.index("-dev") + 1] == "0"
     assert "-ng" not in command
     assert "shell" not in runner.call_args.kwargs
-    assert not Path(command[command.index("-f") + 1]).parent.exists()
+    assert command[command.index("-f") + 1] == "-"
 
 
 def test_cpp_requires_actual_gpu_initialization(cpp):
     config, runner = cpp
     runner.side_effect = None
-    runner.return_value = subprocess.CompletedProcess([], 0, "", "VULKAN = 1; no GPU found")
+    runner.return_value = subprocess.CompletedProcess([], 0, b"", b"VULKAN = 1; no GPU found")
     with pytest.raises(WhisperAPIError, match="CPU fallback was rejected"):
         WhisperClient(config).transcribe_sync(wav())
 
@@ -89,7 +90,7 @@ def test_cpp_cpu_fallback_can_be_explicitly_allowed(cpp):
 
     def cpu(command, **kwargs):
         result = original(command, **kwargs)
-        result.stderr = "whisper_backend_init_gpu: no GPU found"
+        result.stderr = b"whisper_backend_init_gpu: no GPU found"
         return result
 
     runner.side_effect = cpu
@@ -104,7 +105,7 @@ def test_cpu_mode_disables_gpu_and_needs_no_gpu_initialization(cpp):
 
     def cpu(command, **kwargs):
         result = original(command, **kwargs)
-        result.stderr = "CPU backend initialized"
+        result.stderr = b"CPU backend initialized"
         return result
 
     runner.side_effect = cpu
@@ -121,13 +122,13 @@ def test_inconsistent_gpu_requirement_is_rejected_before_starting(cpp):
     runner.assert_not_called()
 
 
-def test_cpp_timeout_is_handled_and_audio_is_removed(cpp):
+def test_cpp_timeout_never_writes_a_wav(cpp):
     config, runner = cpp
     runner.side_effect = subprocess.TimeoutExpired("whisper-cli", 120)
     with pytest.raises(WhisperAPIError, match="timed out"):
         WhisperClient(config).transcribe_sync(wav())
     command = runner.call_args.args[0]
-    assert not Path(command[command.index("-f") + 1]).parent.exists()
+    assert command[command.index("-f") + 1] == "-"
 
 
 @pytest.mark.parametrize("body", ["invalid", "[]", "{}", '{"transcription": [1]}'])
@@ -137,7 +138,7 @@ def test_cpp_malformed_output_is_handled(cpp, body):
 
     def malformed(command, **kwargs):
         result = original(command, **kwargs)
-        Path(command[command.index("-of") + 1] + ".json").write_text(body)
+        result.stdout = body.encode()
         return result
 
     runner.side_effect = malformed
@@ -149,7 +150,10 @@ def test_cpp_process_failure_does_not_echo_private_output(cpp):
     config, runner = cpp
     runner.side_effect = None
     runner.return_value = subprocess.CompletedProcess(
-        [], 1, "private transcript", "whisper_backend_init_gpu: using Vulkan0 backend\nprivate log"
+        [],
+        1,
+        b"private transcript",
+        b"whisper_backend_init_gpu: using Vulkan0 backend\nprivate log",
     )
     with pytest.raises(WhisperAPIError, match="whisper.cpp failed") as error:
         WhisperClient(config).transcribe_sync(wav())
@@ -193,16 +197,16 @@ def test_cpp_auto_language_and_device_setting(cpp):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Synthetic executable uses a POSIX shebang")
-def test_native_cli_process_contract_and_cleanup(tmp_path):
-    """Exercise subprocess/file I/O with a synthetic engine, without GPU or weights."""
+def test_native_cli_pipe_contract(tmp_path):
+    """Exercise subprocess pipe I/O with a synthetic engine, without GPU or weights."""
     executable = tmp_path / "fake-whisper-cli"
     executable.write_text(
         "#!/usr/bin/env python3\n"
-        "import json, pathlib, sys\n"
+        "import json, sys\n"
         "args = sys.argv[1:]\n"
-        'assert pathlib.Path(args[args.index("-f") + 1]).read_bytes().startswith(b"RIFF")\n'
-        'pathlib.Path(args[args.index("-of") + 1] + ".json").write_text(\n'
-        '    json.dumps({"transcription": [{"text": "A native process result."}]}))\n'
+        'assert args[args.index("-f") + 1] == args[args.index("-of") + 1] == "-"\n'
+        'assert sys.stdin.buffer.read().startswith(b"RIFF")\n'
+        'print(json.dumps({"transcription": [{"text": "A native process result."}]}))\n'
         'print("whisper_backend_init_gpu: using Vulkan0 backend", file=sys.stderr)\n'
     )
     executable.chmod(0o700)
@@ -224,9 +228,9 @@ def test_reject_failed_gpu_after_attempt(cpp):
     runner.return_value = subprocess.CompletedProcess(
         [],
         0,
-        "",
-        "whisper_backend_init_gpu: using Vulkan0 backend\n"
-        "whisper_backend_init_gpu: failed to initialize Vulkan0 backend",
+        b"",
+        b"whisper_backend_init_gpu: using Vulkan0 backend\n"
+        b"whisper_backend_init_gpu: failed to initialize Vulkan0 backend",
     )
     with pytest.raises(WhisperAPIError, match="CPU fallback was rejected"):
         WhisperClient(config).transcribe_sync(wav())
