@@ -15,7 +15,7 @@ class LocalWhisperClient:
         self._model_settings = None
         self._lock = threading.Lock()
 
-    def transcribe_sync(self, audio_data: bytes, *, cancelled=None) -> str:
+    def transcribe_sync(self, audio_data: bytes, *, cancelled=None, on_language=None) -> str:
         if not audio_data:
             raise WhisperAPIError("No audio was recorded")
         # Serialize model loading and inference.
@@ -26,12 +26,17 @@ class LocalWhisperClient:
             if cancelled is not None and cancelled.is_set():
                 return ""
             try:
-                segments, _ = self._model.transcribe(
+                language = self.config.language.strip()
+                if language.lower() == "auto":
+                    language = ""
+                segments, info = self._model.transcribe(
                     io.BytesIO(audio_data),
-                    language=self.config.language.strip() or None,
+                    language=language or None,
                     beam_size=5,
                     vad_filter=True,
                 )
+                if on_language is not None and not language:
+                    on_language(info.language)
                 # faster-whisper performs inference while this generator is consumed.
                 parts = []
                 for segment in segments:
