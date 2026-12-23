@@ -13,6 +13,7 @@ from typing import TypedDict
 def _default_hotkey() -> list[str]:
     """Return platform-appropriate default hotkey."""
     import sys
+
     if sys.platform == "win32":
         # Alt+Space conflicts with Windows window menu
         # Ctrl+Shift+Space conflicts with various apps
@@ -116,6 +117,7 @@ class Config:
     def get_recordings_dir(self) -> Path:
         """Get the directory for storing audio recordings."""
         import sys
+
         if sys.platform == "win32":
             config_dir = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
         else:
@@ -177,6 +179,7 @@ class Config:
     def get_config_path(cls) -> Path:
         """Get the configuration file path."""
         import sys
+
         if sys.platform == "win32":
             # Windows: use APPDATA
             config_dir = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
