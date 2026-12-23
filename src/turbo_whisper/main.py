@@ -39,8 +39,8 @@ from PyQt6.QtWidgets import (
 from . import __version__
 from .api import WhisperAPIError, WhisperClient
 from .config import Config
-from .hold import HOLD_KEYS, HoldShortcut
-from .hotkey import create_hotkey_manager
+from .hold import HOLD_KEYS, EvdevHotkeyManager, HoldShortcut
+from .hotkey import create_hotkey_manager, is_wayland
 from .icons import (
     get_check_icon,
     get_chevron_down_icon,
@@ -57,12 +57,14 @@ from .icons import (
 from .recorder import AudioRecorder
 from .typer import Typer
 from .waveform import DictationOrb, WaveformWidget
+from .window import WindowDetector
 
 
 class SignalBridge(QObject):
     """Bridge for thread-safe Qt signals."""
 
     toggle_recording = pyqtSignal()
+    focused_window_detected = pyqtSignal(str, int)
     transcription_complete = pyqtSignal(str, object)
     transcription_error = pyqtSignal(str)
     show_status = pyqtSignal(str)
@@ -232,6 +234,7 @@ class RecordingWindow(QWidget):
         for key, label in HOLD_KEYS.items():
             suffix = " (also types spaces)" if key == "space" else ""
             self.shortcut_combo.addItem(f"Hold {label}{suffix}", f"hold:{key}")
+        self.shortcut_combo.addItem(f"Hold {toggle.title()}", "hold:combo")
         self.shortcut_combo.setToolTip(
             "Start / stop: press once to record and again to finish. "
             "Hold: press alone for half a second and release to transcribe. "
@@ -245,7 +248,9 @@ class RecordingWindow(QWidget):
         arrow_layout.setContentsMargins(0, 0, 6, 0)
         arrow_layout.addWidget(arrow, alignment=Qt.AlignmentFlag.AlignRight)
         saved = self.shortcuts.value("hold_key", "", type=str)
-        if saved in HOLD_KEYS:
+        if not self.shortcuts.contains("hold_key") and self.config.options.push_to_talk is True:
+            saved = "combo"
+        if saved in HOLD_KEYS or saved == "combo":
             self.shortcut_combo.setCurrentIndex(self.shortcut_combo.findData(f"hold:{saved}"))
         self.shortcut_combo.activated.connect(
             lambda index: self.shortcut_changed.emit(self.shortcut_combo.itemData(index))
@@ -1095,7 +1100,7 @@ class TurboWhisper:
         self.config = Config.load()
         # Native Wayland can activate a fullscreen overlay despite the no-focus
         # flag. Prefer a small, precisely positioned XWayland window if available.
-        if os.getenv("XDG_SESSION_TYPE") == "wayland" and os.getenv("DISPLAY"):
+        if is_wayland() and os.getenv("DISPLAY"):
             os.environ.setdefault("QT_QPA_PLATFORM", "xcb;wayland")
         self.app = QApplication(sys.argv)
         self.app.setDesktopFileName("turbo-whisper")
@@ -1105,8 +1110,14 @@ class TurboWhisper:
         # Components
         self.recorder = AudioRecorder(self.config)
         self.client = WhisperClient(self.config)
-        self.typer = Typer(typing_delay_ms=self.config.typing_delay_ms)
+        self.typer = Typer(
+            typing_delay_ms=self.config.typing_delay_ms,
+            paste_hotkey=self.config.options.x11_paste_hotkey,
+        )
         self.signals = SignalBridge()
+        self.window_detector = WindowDetector()
+        self._recording_token = 0
+        self.signals.focused_window_detected.connect(self._on_focused_window_detected)
 
         # UI
         self.window = RecordingWindow(self.config)
@@ -1189,6 +1200,8 @@ class TurboWhisper:
     def _update_icons(self, recording: bool) -> None:
         """Update all icons based on recording state."""
         self.tray.setIcon(get_tray_icon(64, recording=recording))
+        if not recording and self.config.options.show_focused_window is True:
+            self.tray.setToolTip("Turbo Whisper — " + self._shortcut_hint())
         self.window.update_icon(recording=recording)
 
     def _show_window(self) -> None:
@@ -1222,7 +1235,7 @@ class TurboWhisper:
             self.hotkey_manager.stop()
         self.hotkey_manager = None
         self.hold.stop()
-        if key and not self.hold.configure(key):
+        if key and not self.hold.configure(key, combo):
             self.tray.showMessage(
                 "Turbo Whisper",
                 "Hold unavailable. Check keyboard access. Using the start / stop shortcut.",
@@ -1232,11 +1245,38 @@ class TurboWhisper:
             picker = self.window.shortcut_combo
             picker.setCurrentIndex(picker.findData("+".join(combo)))
         if not key:
-            self.hotkey_manager = create_hotkey_manager(combo, self.signals.toggle_recording.emit)
-            if self.hotkey_manager:
-                self.hotkey_manager.start()
+            if (
+                self.config.options.wayland_evdev is True
+                and sys.platform.startswith("linux")
+                and is_wayland()
+            ):
+                try:
+                    self.hotkey_manager = EvdevHotkeyManager(
+                        combo, self.signals.toggle_recording.emit
+                    )
+                except (ImportError, OSError, ValueError):
+                    pass  # Try the regular toggle backend without changing device permissions.
+            try:
+                if self.hotkey_manager is None:
+                    self.hotkey_manager = create_hotkey_manager(
+                        combo,
+                        self.signals.toggle_recording.emit,
+                        x11_grab=self.config.options.x11_grab,
+                    )
+                if self.hotkey_manager:
+                    self.hotkey_manager.start()
+            except (ValueError, ImportError, OSError):
+                self.hotkey_manager = None
+            if self.hotkey_manager is None:
+                self.tray.showMessage(
+                    "Turbo Whisper",
+                    "Shortcut unavailable. Choose another or use the tray.",
+                    QSystemTrayIcon.MessageIcon.Warning,
+                )
             if combo != self.config.hotkey:
                 self.config.hotkey = combo
+                picker = self.window.shortcut_combo
+                picker.setItemText(picker.findData("hold:combo"), "Hold " + "+".join(combo).title())
                 self.config.save()
         self.window.shortcuts.setValue("hold_key", key)
         self.window.shortcuts.sync()
@@ -1247,9 +1287,10 @@ class TurboWhisper:
             self._toggle_recording()
 
     def _shortcut_hint(self) -> str:
-        if self.hold.key:
-            return f"Hold {HOLD_KEYS[self.hold.key]} to talk, release to transcribe"
         hotkey = "+".join(k.title() for k in self.config.hotkey)
+        if self.hold.key:
+            label = HOLD_KEYS.get(self.hold.key, hotkey)
+            return f"Hold {label} to talk, release to transcribe"
         return f"Press {hotkey} to start or stop recording"
 
     def _start_hold(self) -> None:
@@ -1297,6 +1338,29 @@ class TurboWhisper:
         self.cancel_action.setVisible(True)
         self._update_icons(recording=True)
         self.orb.listen(self.window.waveform.sensitivity)
+
+        if self.config.options.show_focused_window is True:
+            self._recording_token += 1
+            threading.Thread(
+                target=self._detect_focused_window,
+                args=(self._recording_token,),
+                daemon=True,
+            ).start()
+
+    def _detect_focused_window(self, token: int) -> None:
+        """Background worker: detect and report focused window name."""
+        try:
+            name = self.window_detector.get_focused_window_name()
+        except Exception as e:
+            print(f"Window detection failed: {e}")
+            return
+        if name:
+            self.signals.focused_window_detected.emit(name, token)
+
+    def _on_focused_window_detected(self, name: str, token: int) -> None:
+        """Show which app will receive dictation if still recording current session."""
+        if self.is_recording and token == self._recording_token:
+            self.tray.setToolTip(f"Turbo Whisper — Recording started in {name}")
 
     def _cancel_recording(self) -> None:
         """Cancel recording without transcribing."""
@@ -1449,14 +1513,16 @@ class TurboWhisper:
                 )
 
             # Copy to clipboard
-            copied = self.config.copy_to_clipboard and self.typer.copy_to_clipboard(text)
+            allow_copy = self.config.copy_to_clipboard is True
+            copied = allow_copy and self.typer.copy_to_clipboard(text)
 
             # Type into focused window (wait for Claude if running)
             if self.config.auto_paste:
                 ready = self._wait_for_claude_ready()
+                self.typer.paste_mode = allow_copy and self.config.options.x11_paste_mode is True
                 if ready and self.typer.type_text(text):
                     return
-                if copied or (ready and self.typer.copy_to_clipboard(text)):
+                if copied or (allow_copy and ready and self.typer.copy_to_clipboard(text)):
                     self.tray.showMessage(
                         "Turbo Whisper",
                         (

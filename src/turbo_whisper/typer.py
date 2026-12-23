@@ -1,8 +1,11 @@
 """Auto-type functionality - cross-platform using PyAutoGUI and evdev."""
 
+import os
 import platform
 import shutil
 import subprocess
+
+from .hotkey import is_wayland
 
 SYSTEM = platform.system()
 
@@ -10,11 +13,18 @@ SYSTEM = platform.system()
 class Typer:
     """Types text into the currently focused window."""
 
-    def __init__(self, typing_delay_ms: int = 5):
+    def __init__(
+        self,
+        typing_delay_ms: int = 5,
+        paste_mode: bool = False,
+        paste_hotkey: list[str] | None = None,
+    ):
         self.system = SYSTEM
         self._uinput = None
         self._evdev_available = False
         self._typing_delay = typing_delay_ms / 1000.0  # Convert to seconds
+        self.paste_mode = paste_mode is True
+        self.paste_hotkey = paste_hotkey or ["ctrl", "v"]
 
         if self.system == "Linux":
             self._setup_linux()
@@ -186,19 +196,68 @@ class Typer:
             return False
 
     def _type_linux(self, text: str) -> bool:
-        """Type text on Linux using evdev UInput."""
+        """Use X11 tools only in an X11 session."""
         import time
 
         # Small delay to let focus settle after our window hides
         time.sleep(0.05)
 
+        if not is_wayland() and os.getenv("DISPLAY") and shutil.which("xdotool"):
+            if (
+                self.paste_mode
+                and self.paste_hotkey in (["ctrl", "v"], ["ctrl", "shift", "v"])
+                and shutil.which("xclip")
+            ):
+                try:
+                    subprocess.run(
+                        ["xclip", "-selection", "clipboard", "-i"],
+                        input=text.encode(),
+                        check=True,
+                        timeout=5,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    pass  # No paste attempted. Safe to type instead.
+                else:
+                    try:
+                        subprocess.run(
+                            ["xdotool", "key", "--clearmodifiers", "+".join(self.paste_hotkey)],
+                            check=True,
+                            timeout=5,
+                        )
+                        return True
+                    except (OSError, subprocess.SubprocessError):
+                        return False
+            # Read text via stdin. This also handles leading dashes and keeps
+            # private transcripts out of process listings.
+            try:
+                subprocess.run(
+                    [
+                        "xdotool",
+                        "type",
+                        "--clearmodifiers",
+                        "--delay",
+                        str(round(self._typing_delay * 1000)),
+                        "--file",
+                        "-",
+                    ],
+                    input=text.encode(),
+                    check=True,
+                    timeout=10 + len(text) * max(0.01, self._typing_delay * 2),
+                )
+                return True
+            except (OSError, subprocess.SubprocessError):
+                # Some text may already have landed. Never type it a second time.
+                return False
+
         if self._evdev_available and self._uinput:
             try:
                 return self._type_evdev(text)
-            except Exception as e:
-                print(f"evdev typing failed: {e}")
+            except Exception:
+                return False
+        if is_wayland():
+            return False
 
-        # Fallback to PyAutoGUI (works on X11)
+        # Fallback to PyAutoGUI
         try:
             import pyautogui
 

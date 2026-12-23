@@ -2,7 +2,8 @@
 
 import json
 import os
-from dataclasses import dataclass, field
+import tempfile
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -27,6 +28,32 @@ class HistoryEntry(TypedDict, total=False):
     text: str
     timestamp: str  # ISO format
     audio_file: str  # Filename (not full path) of WAV recording
+
+
+@dataclass(frozen=True)
+class Options:
+    """Optional settings read from options.json, independent of legacy config saves."""
+
+    transcription_timeout: float = 30.0
+    show_focused_window: bool = False
+    push_to_talk: bool = False
+    wayland_evdev: bool = False
+    x11_grab: bool = False
+    x11_paste_mode: bool = False
+    x11_paste_hotkey: list[str] = field(default_factory=lambda: ["ctrl", "v"])
+
+    @classmethod
+    def load(cls, path: Path) -> "Options":
+        try:
+            values = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return cls()
+        except (OSError, ValueError):
+            print("Could not read options.json. Using defaults.")
+            return cls()
+        if not isinstance(values, dict):
+            return cls()
+        return cls(**{f.name: values[f.name] for f in fields(cls) if f.name in values})
 
 
 @dataclass
@@ -61,6 +88,9 @@ class Config:
     copy_to_clipboard: bool = True
     language: str = "en"
     typing_delay_ms: int = 5  # Milliseconds between keystrokes (increase if terminal freezes)
+
+    options: Options = field(default_factory=Options, kw_only=True)
+    _unknown_fields: dict = field(default_factory=dict, kw_only=True, repr=False)
 
     # Claude Code integration
     claude_integration: bool = True  # Enable integration server for Claude Code
@@ -149,10 +179,13 @@ class Config:
         """Load configuration from file or create default."""
         config_path = cls.get_config_path()
 
+        options = Options.load(config_path.with_name("options.json"))
         if config_path.exists():
             try:
                 with open(config_path) as f:
                     data = json.load(f)
+                if not isinstance(data, dict):
+                    raise TypeError("Expected a JSON object in config.json")
                 # Migrate old string-based history to new format
                 if "history" in data and data["history"]:
                     migrated = []
@@ -164,16 +197,22 @@ class Config:
                             # New format: dict with text and timestamp
                             migrated.append(entry)
                     data["history"] = migrated
-                config = cls(**data)
+                known = {item.name for item in fields(cls)} - {"options", "_unknown_fields"}
+                config = cls(**{k: v for k, v in data.items() if k in known}, options=options)
+                config._unknown_fields = {k: v for k, v in data.items() if k not in known}
             except (json.JSONDecodeError, TypeError) as e:
                 print(f"Warning: Could not load config: {e}")
-                return cls()
+                return cls(options=options)
 
             if "api_model" not in data:
                 config.api_model = config._saved_model()
             return config
 
-        return cls()
+        return cls(options=options)
+
+    def uses_remote_api(self) -> bool:
+        # Never route a profile from a local-only fork to the default API.
+        return self._unknown_fields.get("transcription_backend", "api") == "api"
 
     def _model_path(self) -> Path:
         # A previous version can change the URL independently. Scope the model
@@ -189,17 +228,32 @@ class Config:
 
     def save(self) -> None:
         """Save configuration to file."""
-        config_path = self.get_config_path()
+        config_path = self.get_config_path().resolve()
         config_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Older releases discard the entire config on unknown JSON fields.
         # Keep their endpoint, credentials, history and privacy settings readable.
-        data = vars(self).copy()
+        data = {
+            **self._unknown_fields,
+            **{
+                item.name: getattr(self, item.name)
+                for item in fields(self)
+                if item.name not in ("options", "_unknown_fields")
+            },
+        }
         model = data.pop("api_model")
         if model != self._saved_model():
             if model == Config.api_model:
                 self._model_path().unlink(missing_ok=True)
             else:
                 self._model_path().write_text(model, encoding="utf-8")
-        with open(config_path, "w") as f:
-            json.dump(data, f, indent=2)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile("w", dir=config_path.parent, delete=False) as output:
+                temporary = Path(output.name)
+                json.dump(data, output, indent=2)
+                output.write("\n")
+            os.replace(temporary, config_path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
