@@ -42,3 +42,12 @@ in options.json and restart. After about 600 ms of quiet, faster-whisper can
 start transcribing the preceding phrase. The app enters one combined transcript
 after release. Esc discards the recording, including phrases already recognized.
 This mode requires the in-process model and never sends partial audio to an API.
+
+## Start another clip immediately
+
+Add `"rapid_recordings": true` to options.json and restart. This works with
+the API and offline engines. Up to 20 results can be pending. Results are
+processed in recording order. Once two recordings overlap, retrieve the
+whole batch from Recent Clips. Automatic typing and clipboard changes resume
+with the first recording after the batch finishes. Wait for all results before
+quitting. Pending recordings are held in memory and discarded on quit.

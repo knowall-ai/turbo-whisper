@@ -139,6 +139,9 @@ class HoldTests(unittest.TestCase):
         app.orb = DictationOrb()
         self.addCleanup(app.orb.hide)
         self.addCleanup(app.window.hide)
+        app._queue = None
+        app._pending = 0
+        app._overlap = False
         app.hotkey_manager = None
         app.hold = self.hold
         app.window.shortcut_changed.connect(app._choose_shortcut)
@@ -295,6 +298,40 @@ class HoldTests(unittest.TestCase):
         app._start_hold()
         self.assertTrue(app.is_recording)
         app._cancel_recording()
+
+    def test_rapid_recordings_preserve_orb_and_keep_both_results_in_history(self):
+        app = self.make_app()
+        app._queue = Mock()
+        app.config.copy_to_clipboard = True
+        app.config.store_recordings = False
+        app.client = Mock()
+        app.client.transcribe_sync.side_effect = ["first", "second"]
+        app.signals = SignalBridge()
+        app.signals.transcription_complete.connect(app._on_transcription_complete)
+        with patch.object(app.config, "add_to_history") as save:
+            app._start_hold()
+            app._release_hold()
+            app._start_hold()
+            self.assertTrue(app.is_recording)
+            app._queue.submit.call_args.args[0]()
+            self.assertTrue(app.orb.isVisible())
+            self.assertTrue(app.is_recording)
+            app._release_hold()
+            app._queue.submit.call_args.args[0]()
+            self.assertEqual([call.args[0] for call in save.call_args_list], ["first", "second"])
+            self.assertFalse(app._processing)
+            self.assertFalse(app.orb.isVisible())
+            app.typer.type_text.assert_not_called()
+            app.typer.copy_to_clipboard.assert_not_called()
+
+    def test_queue_limit_refuses_capture_before_microphone_start(self):
+        app = self.make_app()
+        app._queue = Mock()
+        app._pending = 20
+        app._processing = True
+        app._start_hold()
+        app.recorder.start.assert_not_called()
+        self.assertFalse(app._held_recording)
 
     def test_paste_hint_when_typing_falls_back_to_clipboard(self):
         app = self.make_app()

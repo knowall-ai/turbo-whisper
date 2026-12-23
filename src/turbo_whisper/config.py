@@ -36,6 +36,7 @@ class Options:
 
     transcription_backend: str = "api"
     local_model: str = ""
+    rapid_recordings: bool = False
     live_transcription: bool = False
     local_device: str = "cpu"
     local_compute_type: str = "int8"
