@@ -8,6 +8,12 @@ from .api import WhisperAPIError
 from .config import Config
 
 
+def whisper_language(language: str) -> str | None:
+    """Map regional settings to the base language code accepted by faster-whisper."""
+    code = language.strip().lower().replace("_", "-").split("-")[0]
+    return None if code in ("", "auto") else code
+
+
 class LocalWhisperClient:
     def __init__(self, config: Config):
         self.config = config
@@ -15,21 +21,33 @@ class LocalWhisperClient:
         self._model_settings = None
         self._lock = threading.Lock()
 
-    def transcribe_sync(self, audio_data: bytes) -> str:
+    def transcribe_sync(self, audio_data: bytes, *, cancelled=None, on_language=None) -> str:
         if not audio_data:
             raise WhisperAPIError("No audio was recorded")
         # Serialize model loading and inference.
         with self._lock:
+            if cancelled is not None and cancelled.is_set():
+                return ""
             self._load_model()
+            if cancelled is not None and cancelled.is_set():
+                return ""
             try:
-                segments, _ = self._model.transcribe(
+                language = whisper_language(self.config.language)
+                segments, info = self._model.transcribe(
                     io.BytesIO(audio_data),
-                    language=self.config.language.strip() or None,
+                    language=language,
                     beam_size=5,
                     vad_filter=True,
                 )
+                if on_language is not None and not language:
+                    on_language(info.language)
                 # faster-whisper performs inference while this generator is consumed.
-                return "".join(segment.text for segment in segments).strip()
+                parts = []
+                for segment in segments:
+                    if cancelled is not None and cancelled.is_set():
+                        return ""
+                    parts.append(segment.text)
+                return "".join(parts).strip()
             except Exception as exc:
                 raise WhisperAPIError(
                     "Local transcription failed. Check the recording and model/device settings."

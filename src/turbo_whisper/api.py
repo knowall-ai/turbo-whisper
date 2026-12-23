@@ -21,6 +21,7 @@ class WhisperClient:
         self.config = config
         self._local_client = None
         self._client_lock = threading.Lock()
+        self._retiring = set()
 
     def _offline(self):
         backend = self.config.options.transcription_backend
@@ -45,6 +46,24 @@ class WhisperClient:
             "Check option names in options.json and transcription_backend in both settings files. "
             "No audio sent."
         )
+
+    def live_backend(self):
+        """Bind one recording to one local adapter, even during cancellation."""
+        if self.config.options.transcription_backend != "local":
+            raise WhisperAPIError("Live transcription requires faster-whisper. No audio sent.")
+        with self._client_lock:
+            self._retiring = {thread for thread in self._retiring if thread.is_alive()}
+            if len(self._retiring) >= 2:
+                raise WhisperAPIError("Previous recordings are still cancelling. Please retry.")
+        return self._offline()
+
+    def retire_live(self, backend, thread):
+        # Native model calls cannot be interrupted safely. Detach a busy adapter
+        # so a new recording need not wait for its lock. Keep idle models warm.
+        with self._client_lock:
+            if self._local_client is backend:
+                self._local_client = None
+                self._retiring.add(thread)
 
     def _timeout(self) -> httpx.Timeout:
         """Build the request timeout.

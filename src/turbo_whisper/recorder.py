@@ -60,6 +60,7 @@ class AudioRecorder:
         self.frames: list[bytes] = []
         self.is_recording = False
         self.level_callback = None
+        self.frame_callback = None
         self._actual_sample_rate = config.sample_rate
         self._record_thread = None
         self.overflows = 0
@@ -147,6 +148,8 @@ class AudioRecorder:
                     continue
                 self.frames.append(data)
 
+                if self.frame_callback:
+                    self.frame_callback(data)
                 if self.level_callback:
                     # Calculate RMS in floating point so -32768 can't overflow.
                     samples = np.frombuffer(data, dtype=np.int16).astype(np.float32)

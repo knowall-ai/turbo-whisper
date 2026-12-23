@@ -54,6 +54,7 @@ from .icons import (
     get_stop_icon,
     get_tray_icon,
 )
+from .live import LiveRecording
 from .recorder import AudioRecorder
 from .typer import Typer
 from .waveform import DictationOrb, WaveformWidget
@@ -1112,6 +1113,7 @@ class TurboWhisper:
         # State
         self.is_recording = False
         self._held_recording = False
+        self._live = None
         self._processing = False
 
         # Connect signals
@@ -1310,9 +1312,30 @@ class TurboWhisper:
         self.window.hide()
         levels = self.orb.waveform.levels
         levels.clear()
+        self._live = None
+        self.recorder.frame_callback = None
+        if self.config.options.live_transcription is True:
+            try:
+                if self.config.options.transcription_backend != "local":
+                    raise WhisperAPIError(
+                        "Live transcription requires the local faster-whisper backend. "
+                        "Check transcription_backend in options.json."
+                    )
+                self._live = LiveRecording(self.client, self.config)
+            except (WhisperAPIError, RuntimeError) as error:
+                self._held_recording = False
+                self.tray.showMessage(
+                    "Turbo Whisper", str(error), QSystemTrayIcon.MessageIcon.Warning
+                )
+                return
+            self.recorder.frame_callback = self._live.feed
         try:
             self.recorder.start(level_callback=levels.append)
         except (OSError, ValueError, RuntimeError) as error:
+            self.recorder.frame_callback = None
+            if self._live:
+                self._live.cancel()
+                self._live = None
             self._held_recording = False
             self.tray.showMessage(
                 "Turbo Whisper",
@@ -1360,6 +1383,10 @@ class TurboWhisper:
         self.toggle_action.setText("Start Recording")
         self._update_icons(recording=False)
 
+        self.recorder.frame_callback = None
+        if self._live:
+            self._live.cancel()
+            self._live = None
         # Stop recording and discard audio
         try:
             self.recorder.stop()
@@ -1391,12 +1418,17 @@ class TurboWhisper:
         # Update UI
         self.orb.waveform.set_recording(False)
 
+        live, self._live = self._live, None
         # Stop recording and get audio
         try:
             audio_data = self.recorder.stop()
         except Exception:
+            if live:
+                live.cancel()
             self._on_transcription_error("Recording interrupted. Check your microphone and retry.")
             return
+        finally:
+            self.recorder.frame_callback = None
         if self.recorder.overflows:
             self.tray.showMessage(
                 "Turbo Whisper",
@@ -1409,7 +1441,7 @@ class TurboWhisper:
         recorded_at = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
 
         def transcribe():
-            text = self.client.transcribe_sync(audio_data)
+            text = live.result(audio_data) if live else self.client.transcribe_sync(audio_data)
             audio_filename = None
             if text and store_recording and audio_data:
                 try:
@@ -1432,6 +1464,8 @@ class TurboWhisper:
         try:
             threading.Thread(target=run, daemon=True).start()
         except RuntimeError:
+            if live:
+                live.cancel()
             self._on_transcription_error("Could not start transcription. Please retry.")
 
     def _is_claude_running(self) -> bool:
@@ -1562,6 +1596,9 @@ class TurboWhisper:
             self.hotkey_manager.stop()
         if self.integration_server:
             self.integration_server.stop()
+        self.recorder.frame_callback = None
+        if self._live:
+            self._live.cancel()
         self.recorder.cleanup()
         self.app.quit()
 

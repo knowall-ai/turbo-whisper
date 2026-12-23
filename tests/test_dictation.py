@@ -14,6 +14,7 @@ class DictationTests(unittest.TestCase):
     def test_only_successfully_transcribed_audio_is_saved(self):
         with tempfile.TemporaryDirectory() as folder:
             app = Mock()
+            app._live = None
             app.config.store_recordings = True
             app.config.get_recordings_dir.return_value = Path(folder)
             app.recorder.stop.return_value = b"recorded WAV"

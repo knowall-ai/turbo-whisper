@@ -38,6 +38,7 @@ class Options:
 
     transcription_backend: str = "api"
     local_model: str = ""
+    live_transcription: bool = False
     local_device: str = "cpu"
     local_compute_type: str = "int8"
     # whisper.cpp supports CPU inference and optional GPU acceleration.
