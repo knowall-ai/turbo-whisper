@@ -31,11 +31,13 @@ class PhraseTranscriber:
         self._finished = False
         self._cancelled = threading.Event()
         self._busy = False
-        self._separator = (
-            "" if language.lower().replace("_", "-").split("-")[0] in ("ja", "zh") else " "
-        )
+        self._set_language(language)
         self._text = []
         self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _set_language(self, language):
+        base = language.strip().lower().replace("_", "-").split("-")[0]
+        self._separator = "" if base in ("ja", "zh", "yue", "th") else " "
 
     def start(self):
         self.thread.start()
@@ -130,17 +132,17 @@ class PhraseTranscriber:
             text = ""
             if infer:
                 text = self.client.transcribe_sync(
-                    self._wav(pcm), cancelled=self._cancelled
+                    self._wav(pcm), cancelled=self._cancelled, on_language=self._set_language
                 ).strip()
             with self._condition:
                 self._busy = False
                 if self._cancelled.is_set():
                     return
                 if text:
-                    self._text.append(text)
+                    self._text.append(self._separator + text if self._text else text)
                     self.on_phrase(text)
                 if finished:
-                    self.on_complete(self._separator.join(self._text))
+                    self.on_complete("".join(self._text))
                     return
 
 
