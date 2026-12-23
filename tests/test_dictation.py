@@ -43,7 +43,7 @@ class DictationTests(unittest.TestCase):
                 typer._type_linux = Mock(return_value=False)
                 typer._type_pyautogui = Mock(return_value=False)
                 typer.copy_to_clipboard = Mock(return_value=True)
-                self.assertTrue(typer.type_text(text))
+                self.assertFalse(typer.type_text(text))
                 backend = typer._type_linux if system == "Linux" else typer._type_pyautogui
                 backend.assert_called_once_with("Review this. Then test it.")
-                typer.copy_to_clipboard.assert_called_once_with(text)
+                typer.copy_to_clipboard.assert_not_called()

@@ -30,6 +30,10 @@ def _svg_to_icon(svg_content: str, size: int = 24, color: str = "#888888") -> QI
 
 
 # Lucide icon SVGs (24x24 viewBox, stroke-based)
+ICON_MINUS = """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+  <path d="M5 12h14"/>
+</svg>"""
+
 ICON_POWER = """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <path d="M12 2v10"/>
   <path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>
@@ -71,6 +75,11 @@ ICON_PLAY = """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" vi
 ICON_STOP = """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <rect width="14" height="14" x="5" y="5" rx="2" ry="2"/>
 </svg>"""
+
+
+def get_minimize_icon(size: int = 20, color: str = "#888888") -> QIcon:
+    """Get the minimize-to-tray icon."""
+    return _svg_to_icon(ICON_MINUS, size, color)
 
 
 def get_close_icon(size: int = 20, color: str = "#888888") -> QIcon:

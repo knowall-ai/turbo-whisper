@@ -5,7 +5,6 @@ import subprocess
 import sys
 import threading
 import wave
-from collections import deque
 
 import numpy as np
 import pyaudio
@@ -62,8 +61,9 @@ class AudioRecorder:
         self.is_recording = False
         self.level_callback = None
         self._actual_sample_rate = config.sample_rate
-        self.waveform_buffer = deque(maxlen=100)
         self._record_thread = None
+        self.overflows = 0
+        self._read_failed = False
 
     def get_input_devices(self) -> list[dict]:
         """Get list of available input devices."""
@@ -107,38 +107,53 @@ class AudioRecorder:
 
         self.level_callback = level_callback
         self.frames = []
-        self.is_recording = True
+        self.overflows = 0
+        self._read_failed = False
+        # Bound meter latency even for saved configurations with 1024-frame reads.
+        self._read_size = self.config.chunk_size
+        if level_callback:
+            self._read_size = min(self._read_size, max(1, self.config.sample_rate * 16 // 1000))
 
-        # Use simple defaults - let PyAudio/PipeWire handle device routing
+        # Larger PortAudio buffers can batch reads for over 80 ms on PipeWire.
         self.stream = self.audio.open(
             format=pyaudio.paInt16,
             channels=self.config.channels,
             rate=self.config.sample_rate,
             input=True,
-            frames_per_buffer=self.config.chunk_size,
+            frames_per_buffer=self._read_size,
         )
 
+        self.is_recording = True
         self._record_thread = threading.Thread(target=self._record_loop, daemon=True)
-        self._record_thread.start()
+        try:
+            self._record_thread.start()
+        except RuntimeError:
+            self.is_recording = False
+            self._record_thread = None
+            self.stream.close()
+            self.stream = None
+            raise
 
     def _record_loop(self) -> None:
         """Recording loop."""
-        frame_count = 0
         while self.is_recording and self.stream:
             try:
-                data = self.stream.read(self.config.chunk_size, exception_on_overflow=False)
+                try:
+                    data = self.stream.read(self._read_size, exception_on_overflow=True)
+                except OSError as error:
+                    if error.errno != pyaudio.paInputOverflowed:
+                        raise
+                    self.overflows += 1
+                    continue
                 self.frames.append(data)
-                frame_count += 1
-
-                audio_data = np.frombuffer(data, dtype=np.int16)
-                level = np.abs(audio_data).mean() / 32768.0
-
-                self.waveform_buffer.append(level)
 
                 if self.level_callback:
-                    self.level_callback(level, list(self.waveform_buffer))
+                    # Calculate RMS in floating point so -32768 can't overflow.
+                    samples = np.frombuffer(data, dtype=np.int16).astype(np.float32)
+                    self.level_callback(float(np.sqrt(np.mean(samples * samples))) / 32768.0)
 
             except Exception as e:
+                self._read_failed = True
                 print(f"Recording error: {e}")
                 break
 
@@ -150,9 +165,13 @@ class AudioRecorder:
             self._record_thread.join(timeout=1.0)
 
         if self.stream:
-            self.stream.stop_stream()
-            self.stream.close()
-            self.stream = None
+            stream, self.stream = self.stream, None
+            try:
+                stream.stop_stream()
+            finally:
+                stream.close()
+        if self._read_failed:
+            raise OSError("Microphone stream interrupted")
 
         wav_buffer = io.BytesIO()
         with wave.open(wav_buffer, "wb") as wf:

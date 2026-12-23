@@ -18,7 +18,7 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QSettings, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication,
@@ -36,8 +36,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from . import __version__
 from .api import WhisperAPIError, WhisperClient
 from .config import Config
+from .hold import HOLD_KEYS, HoldShortcut
 from .hotkey import create_hotkey_manager
 from .icons import (
     get_check_icon,
@@ -47,20 +49,20 @@ from .icons import (
     get_copy_icon,
     get_eye_icon,
     get_eye_off_icon,
+    get_minimize_icon,
     get_play_icon,
     get_stop_icon,
     get_tray_icon,
 )
 from .recorder import AudioRecorder
 from .typer import Typer
-from .waveform import WaveformWidget
+from .waveform import DictationOrb, WaveformWidget
 
 
 class SignalBridge(QObject):
     """Bridge for thread-safe Qt signals."""
 
     toggle_recording = pyqtSignal()
-    update_waveform = pyqtSignal(float, list)
     transcription_complete = pyqtSignal(str, object)
     transcription_error = pyqtSignal(str)
     show_status = pyqtSignal(str)
@@ -101,15 +103,20 @@ class TickMarksWidget(QWidget):
 
 
 class RecordingWindow(QWidget):
-    """Floating window showing waveform during recording."""
+    """Main window, opened explicitly from the tray."""
 
     # Signal emitted when ESC is pressed to cancel
     cancel_requested = pyqtSignal()
     api_test_finished = pyqtSignal(bool, str)
+    shortcut_changed = pyqtSignal(str)
 
     def __init__(self, config: Config):
         super().__init__()
         self.config = config
+        # Keep new shortcut preferences out of the legacy JSON schema.
+        self.shortcuts = QSettings(
+            str(config.get_config_path().with_name("shortcuts.ini")), QSettings.Format.IniFormat
+        )
         self._drag_pos = None  # For dragging support
         self._setup_ui()
 
@@ -196,16 +203,54 @@ class RecordingWindow(QWidget):
 
         status_layout.addStretch()
 
-        # Hint label - show configured hotkey
-        self._hotkey_str = "+".join(k.title() for k in self.config.hotkey)
-        self.hints_label = QLabel(f"Start: {self._hotkey_str}")
-        self.hints_label.setStyleSheet(
-            """
-            color: #666;
-            font-size: 10px;
-        """
+        shortcut_label = QLabel("Start")
+        shortcut_label.setStyleSheet("color: #c4b5d8; font-size: 11px;")
+        status_layout.addWidget(shortcut_label)
+        self.shortcut_combo = QComboBox()
+        self.shortcut_combo.setAccessibleName("Dictation shortcut")
+        self.shortcut_combo.setStyleSheet("""
+            QComboBox {
+                background: #2b2041;
+                border: 1px solid #624886;
+                border-radius: 5px;
+                padding: 5px 24px 5px 9px;
+                color: #fff;
+                font-size: 11px;
+            }
+            QComboBox:hover { border-color: #84cc16; }
+            QComboBox::drop-down { width: 22px; border: 0; }
+            QComboBox QAbstractItemView {
+                color: #fff;
+                background: #1a1033;
+                selection-background-color: #49356a;
+                font-size: 11px;
+            }
+        """)
+        toggle = "+".join(self.config.hotkey)
+        for combo in dict.fromkeys((toggle, "ctrl+shift+space", "ctrl+alt+space")):
+            self.shortcut_combo.addItem(f"{combo.title()}  ·  Start / stop", combo)
+        for key, label in HOLD_KEYS.items():
+            suffix = " (also types spaces)" if key == "space" else ""
+            self.shortcut_combo.addItem(f"Hold {label}{suffix}", f"hold:{key}")
+        self.shortcut_combo.setToolTip(
+            "Start / stop: press once to record and again to finish. "
+            "Hold: press alone for half a second and release to transcribe. "
+            "Space also reaches the focused app. Changes apply immediately."
         )
-        status_layout.addWidget(self.hints_label)
+        self.shortcut_combo.setMinimumWidth(222)
+        arrow = QLabel(self.shortcut_combo)
+        arrow.setPixmap(get_chevron_down_icon(16, "#a3e635").pixmap(16, 16))
+        arrow.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        arrow_layout = QHBoxLayout(self.shortcut_combo)
+        arrow_layout.setContentsMargins(0, 0, 6, 0)
+        arrow_layout.addWidget(arrow, alignment=Qt.AlignmentFlag.AlignRight)
+        saved = self.shortcuts.value("hold_key", "", type=str)
+        if saved in HOLD_KEYS:
+            self.shortcut_combo.setCurrentIndex(self.shortcut_combo.findData(f"hold:{saved}"))
+        self.shortcut_combo.activated.connect(
+            lambda index: self.shortcut_changed.emit(self.shortcut_combo.itemData(index))
+        )
+        status_layout.addWidget(self.shortcut_combo)
 
         # Animated status timer
         self._status_dots = 0
@@ -443,10 +488,10 @@ class RecordingWindow(QWidget):
         settings_layout.addWidget(mic_label)
         settings_layout.addWidget(self.mic_combo)
 
-        # Gain slider with dynamic level display in groove
+        # This adjusts the orb only, leaving recorded samples unchanged.
         # 0-200% range, with 100% (1.0x) in the middle
         gain_row = QHBoxLayout()
-        self.gain_label = QLabel("Mic Gain:")
+        self.gain_label = QLabel("Orb sensitivity")
         self.gain_value_label = QLabel("100%")
         self.gain_value_label.setStyleSheet("color: #84cc16; font-weight: bold;")
         gain_row.addWidget(self.gain_label)
@@ -460,7 +505,6 @@ class RecordingWindow(QWidget):
         self.sensitivity_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         self.sensitivity_slider.setTickInterval(20)  # Tick every 20% (20 units = 20%)
         self.sensitivity_slider.valueChanged.connect(self._on_sensitivity_changed)
-        self._current_mic_level = 0  # Track current level for styling
         self._update_sensitivity_style()
         settings_layout.addLayout(gain_row)
         settings_layout.addWidget(self.sensitivity_slider)
@@ -474,7 +518,7 @@ class RecordingWindow(QWidget):
         settings_layout.addWidget(history_label)
 
         self.history_list = QListWidget()
-        self.history_list.setMinimumHeight(140)
+        self.history_list.setMinimumHeight(120)
         self.history_list.setMaximumHeight(320)  # ~10 items at 32px each
         self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.history_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -541,35 +585,32 @@ class RecordingWindow(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.addWidget(container)
 
-        # Close button - overlaid in top-right corner (not in layout)
-        self.close_btn = QPushButton(container)
-        self.close_btn.setIcon(get_close_icon(14, "#666666"))
-        self.close_btn.setFixedSize(20, 20)
-        self.close_btn.setToolTip("Close")
-        self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Prevent SPACE triggering
-        self.close_btn.setStyleSheet(
-            """
-            QPushButton {
-                background: transparent;
-                border: none;
-            }
-        """
-        )
+        # Overlay the window controls without taking space from the orb.
+        def window_button(label, icon, right_offset):
+            button = QPushButton(container)
+            button.setFixedSize(24, 24)
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setStyleSheet("background: transparent; border: none;")
+            button.setIcon(icon(16, "#b4a9c8"))
+            button.enterEvent = lambda event: button.setIcon(icon(16, "#84cc16"))
+            button.leaveEvent = lambda event: button.setIcon(icon(16, "#b4a9c8"))
+            button.move(self.config.window_width - right_offset, 6)
+            button.raise_()
+            return button
+
+        self.minimize_btn = window_button("Minimize to tray", get_minimize_icon, 58)
+        self.minimize_btn.clicked.connect(self.hide)
+        self.close_btn = window_button("Close", get_close_icon, 30)
         self.close_btn.clicked.connect(self._close_window)
-        # Hover behavior - change icon to green instead of background
-        self.close_btn.enterEvent = lambda e: self.close_btn.setIcon(get_close_icon(14, "#84cc16"))
-        self.close_btn.leaveEvent = lambda e: self.close_btn.setIcon(get_close_icon(14, "#666666"))
-        self.close_btn.move(self.config.window_width - 28, 8)  # Top-right corner
-        self.close_btn.raise_()  # Bring to front
 
         # Version label - overlaid in top-left corner (not in layout)
-        self.version_label = QLabel("v1.0.0", container)
-        self.version_label.setStyleSheet(
-            """
+        self.version_label = QLabel(f"v{__version__}", container)
+        self.version_label.setStyleSheet("""
             color: #666;
             font-size: 10px;
-        """
-        )
+        """)
         self.version_label.move(12, 8)
 
         # Size
@@ -596,18 +637,6 @@ class RecordingWindow(QWidget):
         else:
             self._status_timer.stop()
 
-    def set_recording_hint(self, recording: bool) -> None:
-        """Update hint text based on recording state."""
-        action = "Stop" if recording else "Start"
-        self.hints_label.setText(f"{action}: {self._hotkey_str}")
-
-    def update_mic_level(self, level: float) -> None:
-        """Update the mic level display in sensitivity slider (0.0 to 1.0 scale)."""
-        # Only update if level changed significantly (reduces stylesheet updates)
-        if abs(level - self._current_mic_level) > 0.01 or level == 0:
-            self._current_mic_level = level
-            self._update_sensitivity_style()
-
     def _animate_status(self) -> None:
         """Animate the status text with dots."""
         self._status_dots = (self._status_dots + 1) % 4
@@ -621,8 +650,6 @@ class RecordingWindow(QWidget):
             self.settings_btn.setIcon(get_chevron_down_icon(20, "#84cc16"))
             # Shrink window
             self.setFixedSize(self.config.window_width, self.config.window_height)
-            # Stop Claude status updates
-            self._claude_status_timer.stop()
             # Restore no-focus behavior for recording
             self.setWindowFlags(self._base_window_flags | Qt.WindowType.WindowDoesNotAcceptFocus)
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -632,9 +659,7 @@ class RecordingWindow(QWidget):
             self.settings_btn.setIcon(get_chevron_up_icon(20, "#84cc16"))
             # Expand window - make it tall enough for all settings + taller history
             self.setFixedSize(self.config.window_width, self.config.window_height + 520)
-            # Refresh Claude status and start auto-update timer
             self._update_claude_status()
-            self._claude_status_timer.start()
             # Allow focus so user can edit settings
             self.setWindowFlags(self._base_window_flags)
             self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -696,47 +721,33 @@ class RecordingWindow(QWidget):
 
         self.waveform.sensitivity = value
         self.gain_value_label.setText(f"{value}%")
-        self._update_sensitivity_style()
 
     def _update_sensitivity_style(self) -> None:
-        """Update the gain slider groove to show current mic level after gain."""
-        # Apply gain to the raw level for visualization
-        gain = self.sensitivity_slider.value() / 100.0  # 0-2.0
-        gained_level = min(1.0, self._current_mic_level * gain * 5)  # Scale for visibility
-        level_pct = int(gained_level * 100)
-
-        self.sensitivity_slider.setStyleSheet(
-            f"""
-            QSlider::groove:horizontal {{
-                background: qlineargradient(
-                    x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #84cc16,
-                    stop:{level_pct / 100:.2f} #84cc16,
-                    stop:{min(1.0, level_pct / 100 + 0.01):.2f} #333,
-                    stop:1 #333
-                );
+        self.sensitivity_slider.setStyleSheet("""
+            QSlider::groove:horizontal {
+                background: #333;
                 height: 8px;
                 border-radius: 4px;
-            }}
-            QSlider::handle:horizontal {{
+            }
+            QSlider::handle:horizontal {
                 background: #fff;
                 width: 16px;
                 height: 16px;
                 margin: -5px 0;
                 border-radius: 8px;
                 border: 2px solid #84cc16;
-            }}
-            QSlider::sub-page:horizontal {{
+            }
+            QSlider::sub-page:horizontal {
+                background: #84cc16;
+                border-radius: 4px;
+            }
+            QSlider::add-page:horizontal {
                 background: transparent;
-            }}
-            QSlider::add-page:horizontal {{
-                background: transparent;
-            }}
-            QSlider {{
+            }
+            QSlider {
                 height: 24px;
-            }}
-        """
-        )
+            }
+        """)
 
     def _populate_mic_dropdown(self) -> None:
         """Populate the microphone dropdown with available devices."""
@@ -799,7 +810,7 @@ class RecordingWindow(QWidget):
             self.test_result.setText(
                 "Enter a full HTTP or HTTPS API URL"
                 if not origin
-                else "Server changed. Clear or re-enter the API key."
+                else "Server changed. Clear the API key, then re-enter it if needed."
             )
             return False
         config.api_url = self.api_url_input.text().strip()
@@ -1034,6 +1045,15 @@ class RecordingWindow(QWidget):
                 self._playing_button.setToolTip("Play recording")
                 self._playing_button = None
 
+    def hideEvent(self, event) -> None:
+        self._claude_status_timer.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.settings_panel.isHidden():
+            self._claude_status_timer.start()
+
     def _close_window(self) -> None:
         """Close the window (emits cancel if recording)."""
         self.cancel_requested.emit()
@@ -1073,7 +1093,12 @@ class TurboWhisper:
 
     def __init__(self):
         self.config = Config.load()
+        # Native Wayland can activate a fullscreen overlay despite the no-focus
+        # flag. Prefer a small, precisely positioned XWayland window if available.
+        if os.getenv("XDG_SESSION_TYPE") == "wayland" and os.getenv("DISPLAY"):
+            os.environ.setdefault("QT_QPA_PLATFORM", "xcb;wayland")
         self.app = QApplication(sys.argv)
+        self.app.setDesktopFileName("turbo-whisper")
         self.app.setQuitOnLastWindowClosed(False)
         self.app.setWindowIcon(get_tray_icon(128, recording=False))  # Orange when idle
 
@@ -1085,31 +1110,27 @@ class TurboWhisper:
 
         # UI
         self.window = RecordingWindow(self.config)
+        self.orb = DictationOrb()
         self._setup_tray()
 
         # State
         self.is_recording = False
-        self._pending_waveform_data = None  # Thread-safe buffer for waveform data
+        self._held_recording = False
+        self._processing = False
 
         # Connect signals
-        self.signals.toggle_recording.connect(self._toggle_recording)
+        self.signals.toggle_recording.connect(self._toggle_hotkey)
         self.signals.transcription_complete.connect(self._on_transcription_complete)
         self.signals.transcription_error.connect(self._on_transcription_error)
         self.signals.show_status.connect(self.window.set_status)
         self.window.cancel_requested.connect(self._cancel_recording)
 
-        # Timer to poll waveform data from recorder thread (avoids cross-thread signal issues)
-        self._waveform_timer = QTimer()
-        self._waveform_timer.timeout.connect(self._poll_waveform_data)
-        self._waveform_timer.setInterval(30)  # Poll at ~33 FPS
-
-        # Hotkey - use appropriate backend for platform
-        self.hotkey_manager = create_hotkey_manager(
-            self.config.hotkey,
-            lambda: self.signals.toggle_recording.emit(),
-        )
-        if self.hotkey_manager is None:
-            print("Warning: Global hotkeys not available on this platform")
+        self.hotkey_manager = None
+        self.hold = HoldShortcut()
+        self.hold.started.connect(self._start_hold)
+        self.hold.released.connect(self._release_hold)
+        self.hold.cancelled.connect(self._cancel_hold)
+        self.window.shortcut_changed.connect(self._choose_shortcut)
 
         # Integration server for Claude Code
         self.integration_server = None
@@ -1126,8 +1147,6 @@ class TurboWhisper:
 
         # Create simple icon (will use default if no icon available)
         self.tray.setIcon(get_tray_icon(64, recording=False))  # Orange when idle
-        hotkey_str = "+".join(k.capitalize() for k in self.config.hotkey)
-        self.tray.setToolTip(f"Turbo Whisper - Press {hotkey_str} to dictate")
 
         # Context menu
         menu = QMenu()
@@ -1139,6 +1158,10 @@ class TurboWhisper:
         self.toggle_action = QAction("Start Recording", menu)
         self.toggle_action.triggered.connect(self._toggle_recording)
         menu.addAction(self.toggle_action)
+        self.cancel_action = QAction("Cancel Recording", menu)
+        self.cancel_action.triggered.connect(self._cancel_recording)
+        self.cancel_action.setVisible(False)
+        menu.addAction(self.cancel_action)
 
         menu.addSeparator()
 
@@ -1170,8 +1193,9 @@ class TurboWhisper:
 
     def _show_window(self) -> None:
         """Show the window without starting recording (doesn't steal focus)."""
+        if self.is_recording or self._processing:
+            return
         self.window.waveform.set_recording(False)
-        self.window.set_recording_hint(recording=False)
         self._update_icons(recording=False)
         self.window.set_status("Ready", animate=False)
         self.window.center_on_screen()
@@ -1181,12 +1205,65 @@ class TurboWhisper:
 
     def _show_settings(self) -> None:
         """Show the window with settings panel expanded (takes focus for editing)."""
+        if self.is_recording or self._processing:
+            return
         self._show_window()
         # Expand settings if not already visible
         if not self.window.settings_panel.isVisible():
             self.window._toggle_settings()
         # Take focus so user can edit settings fields
         self.window.activateWindow()
+
+    def _choose_shortcut(self, choice: str) -> None:
+        """Activate one shortcut, without saving any draft API settings."""
+        key = choice.removeprefix("hold:") if choice.startswith("hold:") else ""
+        combo = self.config.hotkey if key else choice.split("+")
+        if self.hotkey_manager:
+            self.hotkey_manager.stop()
+        self.hotkey_manager = None
+        self.hold.stop()
+        if key and not self.hold.configure(key):
+            self.tray.showMessage(
+                "Turbo Whisper",
+                "Hold unavailable. Check keyboard access. Using the start / stop shortcut.",
+                QSystemTrayIcon.MessageIcon.Warning,
+            )
+            key = ""
+            picker = self.window.shortcut_combo
+            picker.setCurrentIndex(picker.findData("+".join(combo)))
+        if not key:
+            self.hotkey_manager = create_hotkey_manager(combo, self.signals.toggle_recording.emit)
+            if self.hotkey_manager:
+                self.hotkey_manager.start()
+            if combo != self.config.hotkey:
+                self.config.hotkey = combo
+                self.config.save()
+        self.window.shortcuts.setValue("hold_key", key)
+        self.window.shortcuts.sync()
+        self.tray.setToolTip("Turbo Whisper — " + self._shortcut_hint())
+
+    def _toggle_hotkey(self) -> None:
+        if not self.hold.key:
+            self._toggle_recording()
+
+    def _shortcut_hint(self) -> str:
+        if self.hold.key:
+            return f"Hold {HOLD_KEYS[self.hold.key]} to talk, release to transcribe"
+        hotkey = "+".join(k.title() for k in self.config.hotkey)
+        return f"Press {hotkey} to start or stop recording"
+
+    def _start_hold(self) -> None:
+        if not self.is_recording and not self._processing:
+            self._held_recording = True
+            self._start_recording()
+
+    def _release_hold(self) -> None:
+        if self._held_recording:
+            self._stop_recording()
+
+    def _cancel_hold(self) -> None:
+        if self._held_recording:
+            self._cancel_recording()
 
     def _toggle_recording(self) -> None:
         """Toggle recording state."""
@@ -1197,32 +1274,29 @@ class TurboWhisper:
 
     def _start_recording(self) -> None:
         """Start recording audio."""
-        if self.is_recording:
+        if self.is_recording or self._processing:
             return
 
-        self.is_recording = True
-        self.toggle_action.setText("Stop Recording")
-        self._update_icons(recording=True)
-
-        # Show window (don't steal focus from current app)
-        self.window.waveform.set_recording(True)
-        self.window.set_recording_hint(recording=True)
-        self.window.set_status("Listening", animate=True)
-
-        # Hide settings panel if open (it changes window focus behavior)
         if self.window.settings_panel.isVisible():
             self.window._toggle_settings()
-
-        self.window.center_on_screen()
-        self.window.show()
-        self.window.raise_()
-
-        # Start waveform polling timer
-        self._pending_waveform_data = None
-        self._waveform_timer.start()
-
-        # Start recording
-        self.recorder.start(level_callback=self._on_audio_level)
+        self.window.hide()
+        levels = self.orb.waveform.levels
+        levels.clear()
+        try:
+            self.recorder.start(level_callback=levels.append)
+        except (OSError, ValueError, RuntimeError) as error:
+            self._held_recording = False
+            self.tray.showMessage(
+                "Turbo Whisper",
+                f"Microphone unavailable: {error}",
+                QSystemTrayIcon.MessageIcon.Warning,
+            )
+            return
+        self.is_recording = True
+        self.toggle_action.setText("Stop Recording")
+        self.cancel_action.setVisible(True)
+        self._update_icons(recording=True)
+        self.orb.listen(self.window.waveform.sensitivity)
 
     def _cancel_recording(self) -> None:
         """Cancel recording without transcribing."""
@@ -1230,18 +1304,18 @@ class TurboWhisper:
             return
 
         self.is_recording = False
+        self._held_recording = False
+        self.cancel_action.setVisible(False)
         self.toggle_action.setText("Start Recording")
         self._update_icons(recording=False)
 
-        # Stop waveform polling
-        self._waveform_timer.stop()
-
         # Stop recording and discard audio
-        self.recorder.stop()
-
-        # Hide window
-        self.window.waveform.set_recording(False)
-        self.window.hide()
+        try:
+            self.recorder.stop()
+        except Exception:
+            self._on_transcription_error("Microphone disconnected while cancelling.")
+            return
+        self.orb.hide()
 
         self.tray.showMessage(
             "Turbo Whisper",
@@ -1256,31 +1330,35 @@ class TurboWhisper:
             return
 
         self.is_recording = False
+        self._held_recording = False
+        self._processing = True
+        self.cancel_action.setVisible(False)
+        self.toggle_action.setEnabled(False)
         self.toggle_action.setText("Start Recording")
         self._update_icons(recording=False)
 
-        # Stop waveform polling
-        self._waveform_timer.stop()
-
         # Update UI
-        self.window.waveform.set_recording(False)
-        self.window.set_recording_hint(recording=False)
-        self.window.set_status("Processing", animate=True)
+        self.orb.waveform.set_recording(False)
 
         # Stop recording and get audio
-        audio_data = self.recorder.stop()
+        try:
+            audio_data = self.recorder.stop()
+        except Exception:
+            self._on_transcription_error("Recording interrupted. Check your microphone and retry.")
+            return
+        if self.recorder.overflows:
+            self.tray.showMessage(
+                "Turbo Whisper",
+                "Some audio was dropped. Check the transcript for missing words.",
+                QSystemTrayIcon.MessageIcon.Warning,
+            )
 
         # Keep each recording with its own request. Only persist clips with text.
         store_recording = self.config.store_recordings
         recorded_at = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
 
         def transcribe():
-            try:
-                text = self.client.transcribe_sync(audio_data)
-            except WhisperAPIError as e:
-                self.signals.transcription_error.emit(str(e))
-                return
-
+            text = self.client.transcribe_sync(audio_data)
             audio_filename = None
             if text and store_recording and audio_data:
                 try:
@@ -1292,20 +1370,18 @@ class TurboWhisper:
                     print(f"Warning: Could not save audio: {e}")
             self.signals.transcription_complete.emit(text, audio_filename)
 
-        threading.Thread(target=transcribe, daemon=True).start()
+        def run():
+            try:
+                transcribe()
+            except WhisperAPIError as e:
+                self.signals.transcription_error.emit(str(e))
+            except Exception:
+                self.signals.transcription_error.emit("Transcription failed. Please retry.")
 
-    def _on_audio_level(self, level: float, waveform_buffer: list[float]) -> None:
-        """Handle audio level update from recorder (called from recorder thread)."""
-        # Store data for main thread to poll (thread-safe assignment)
-        self._pending_waveform_data = (level, list(waveform_buffer))
-
-    def _poll_waveform_data(self) -> None:
-        """Poll waveform data from recorder thread (called from main thread timer)."""
-        if self._pending_waveform_data is not None:
-            level, waveform_buffer = self._pending_waveform_data
-            self.window.waveform.update_waveform(level, waveform_buffer)
-            # Update mic level meter (scale 0-1 to 0-100, cap at 100)
-            self.window.update_mic_level(level)
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except RuntimeError:
+            self._on_transcription_error("Could not start transcription. Please retry.")
 
     def _is_claude_running(self) -> bool:
         """Check if Claude Code process is running."""
@@ -1351,43 +1427,55 @@ class TurboWhisper:
 
     def _on_transcription_complete(self, text: str, audio_filename: str | None) -> None:
         """Handle completed transcription."""
-        self.window.hide()
+        if QApplication.platformName().startswith("wayland") and self.orb.isActiveWindow():
+            # Some native Wayland compositors ignore WindowDoesNotAcceptFocus.
+            self.orb.hide()
+        try:
+            self._deliver_text(text, audio_filename)
+        finally:
+            self._finish_processing()
 
+    def _deliver_text(self, text: str, audio_filename: str | None) -> None:
         if text:
             # Save to history (with audio file if available)
-            self.config.add_to_history(text, audio_file=audio_filename)
-            self.window._refresh_history()
+            try:
+                self.config.add_to_history(text, audio_file=audio_filename)
+                self.window._refresh_history()
+            except OSError:
+                self.tray.showMessage(
+                    "Turbo Whisper",
+                    "Could not save this clip to Recent Clips.",
+                    QSystemTrayIcon.MessageIcon.Warning,
+                )
 
             # Copy to clipboard
-            if self.config.copy_to_clipboard:
-                self.typer.copy_to_clipboard(text)
+            copied = self.config.copy_to_clipboard and self.typer.copy_to_clipboard(text)
 
             # Type into focused window (wait for Claude if running)
             if self.config.auto_paste:
-                if self._wait_for_claude_ready():
-                    self.typer.type_text(text)
+                ready = self._wait_for_claude_ready()
+                if ready and self.typer.type_text(text):
+                    return
+                if copied or (ready and self.typer.copy_to_clipboard(text)):
                     self.tray.showMessage(
                         "Turbo Whisper",
-                        f"Transcribed: {text[:50]}..."
-                        if len(text) > 50
-                        else f"Transcribed: {text}",
+                        (
+                            "Copied to clipboard. Paste into your input."
+                            if ready
+                            else "Claude is busy. Copied to clipboard."
+                        ),
                         QSystemTrayIcon.MessageIcon.Information,
-                        2000,
                     )
                 else:
-                    # Timeout waiting for Claude - just show copied message
                     self.tray.showMessage(
                         "Turbo Whisper",
-                        "Copied (Claude busy)",
-                        QSystemTrayIcon.MessageIcon.Information,
-                        2000,
+                        "Could not enter text. Check Recent Clips.",
+                        QSystemTrayIcon.MessageIcon.Warning,
                     )
             else:
                 self.tray.showMessage(
                     "Turbo Whisper",
-                    f"Transcribed: {text[:50]}..."
-                    if len(text) > 50
-                    else f"Transcribed: {text}",
+                    f"Transcribed: {text[:50]}..." if len(text) > 50 else f"Transcribed: {text}",
                     QSystemTrayIcon.MessageIcon.Information,
                     2000,
                 )
@@ -1399,9 +1487,14 @@ class TurboWhisper:
                 2000,
             )
 
+    def _finish_processing(self) -> None:
+        self.orb.hide()
+        self._processing = False
+        self.toggle_action.setEnabled(True)
+
     def _on_transcription_error(self, error: str) -> None:
         """Handle transcription error."""
-        self.window.hide()
+        self._finish_processing()
         self.tray.showMessage(
             "Turbo Whisper - Error",
             error,
@@ -1411,6 +1504,7 @@ class TurboWhisper:
 
     def _quit(self) -> None:
         """Clean up and quit application."""
+        self.hold.stop()
         if self.hotkey_manager:
             self.hotkey_manager.stop()
         if self.integration_server:
@@ -1420,13 +1514,10 @@ class TurboWhisper:
 
     def run(self) -> int:
         """Run the application."""
-        if self.hotkey_manager:
-            self.hotkey_manager.start()
-
-        hotkey_str = "+".join(k.title() for k in self.config.hotkey)
+        self._choose_shortcut(self.window.shortcut_combo.currentData())
         self.tray.showMessage(
             "Turbo Whisper",
-            f"Press {hotkey_str} to start dictating",
+            self._shortcut_hint(),
             QSystemTrayIcon.MessageIcon.Information,
             3000,
         )

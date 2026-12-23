@@ -22,7 +22,7 @@ Turbo Whisper is a **free, open source** voice dictation and transcription app f
 
 ## Features
 
-- **Global hotkey** (Ctrl+Shift+Space) to start/stop recording from anywhere
+- **Start dropdown** for a toggle shortcut or hold-to-dictate with AltGr, Right Ctrl or Space
 - **Waveform visualization** - see your audio levels in real-time with an animated orb
 - **OpenAI API compatible** - works with OpenAI Whisper API or self-hosted faster-whisper-server
 - **Multilingual** - supports 99 languages via Whisper
@@ -250,10 +250,10 @@ source .venv/bin/activate  # Linux/macOS
 turbo-whisper
 ```
 
-1. Press **Ctrl+Shift+Space** to start recording
-2. Speak your text
-3. Press **Ctrl+Shift+Space** again to stop and transcribe
-4. Text is automatically typed into the focused window (wherever your cursor is)
+1. Open Turbo Whisper from the tray and choose a shortcut from **Start**.
+2. Focus the input you want to dictate into. Hold your chosen key for half a second or press your toggle shortcut once.
+3. Speak when the green orb appears. Release the held key or press the toggle shortcut again to stop recording.
+4. The orb turns orange during transcription and disappears after text entry. Keep your input focused until then.
 
 With recording storage enabled, only clips with a nonempty transcript are saved.
 Wait for transcription to finish before quitting. Closing the app during a
@@ -261,9 +261,9 @@ request discards the in-progress recording.
 
 ### Dictate a prompt in Codex CLI
 
-Focus the Codex prompt in your terminal, press the recording shortcut, speak,
-and press the shortcut again. Keep the terminal focused while Turbo Whisper
-transcribes. Auto-typing replaces line breaks and tabs with spaces in all
+Focus the Codex prompt in your terminal, hold **AltGr** if selected, speak,
+and release it. Keep the terminal focused while Turbo Whisper transcribes.
+Auto-typing replaces line breaks and tabs with spaces in all
 applications so a transcript cannot press Enter or Tab. History and clipboard
 copies retain the original formatting. Review the prompt before pressing Enter.
 If auto-typing is unavailable, paste using your terminal's paste shortcut.
@@ -272,14 +272,28 @@ file to skip Claude Code readiness checks.
 
 ### Keyboard Shortcuts
 
+![Start dropdown showing toggle and hold-to-dictate choices](docs/screenshots/shortcut-picker.png)
+
 | Shortcut | Action |
 |----------|--------|
-| Ctrl+Shift+Space | Start/stop recording (configurable) |
-| Esc | Cancel recording (when window is focused) |
+| Ctrl+Shift+Space or Ctrl+Alt+Space | Press once to start and again to finish |
+| Hold AltGr (Right Alt) or Right Ctrl | Hold the key alone to speak, then release to finish |
+| Hold Space | Also passes Space to the focused app, which may repeat spaces or start another voice feature |
+| Esc during a hold, or Cancel Recording in the tray | Discard the recording |
+
+Use **−** beside Close to hide the window. Click the tray orb to reopen it with
+unsaved edits intact. **Orb sensitivity** adjusts the animation only and leaves
+the recorded audio unchanged.
+
+The **Start** dropdown activates one shortcut at a time and saves it immediately.
+Quick taps and combinations pressed before the half-second threshold do not start a hold.
+Choose AltGr or Right Ctrl if another program uses Space. On Wayland, hold mode
+requires the Linux `evdev` dependency and access to a physical keyboard.
 
 ### Custom Hotkey
 
-Edit your config to change the hotkey:
+Edit `hotkey` in your config to add a custom toggle to the **Start** list.
+Hold mode is stored separately in `shortcuts.ini` beside `config.json`.
 ```json
 {
   "hotkey": ["ctrl", "alt", "w"]

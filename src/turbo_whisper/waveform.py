@@ -4,8 +4,8 @@ import math
 from collections import deque
 
 from PyQt6.QtCore import QPointF, Qt, QTimer
-from PyQt6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QRadialGradient
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtGui import QBrush, QColor, QCursor, QPainter, QPainterPath, QPen, QRadialGradient
+from PyQt6.QtWidgets import QApplication, QWidget
 
 
 class WaveformWidget(QWidget):
@@ -20,9 +20,8 @@ class WaveformWidget(QWidget):
 
         # Audio state
         self.current_level = 0.0
-        self.target_level = 0.0
-        self.waveform_data = []
-        self.level_history = deque(maxlen=60)  # Smooth level tracking
+        # Only the recorder appends. Keep recent peaks without building a UI backlog.
+        self.levels: deque[float] = deque(maxlen=4)
         self.is_recording = False
 
         # Animation state
@@ -34,65 +33,40 @@ class WaveformWidget(QWidget):
         self.animation_timer.timeout.connect(self._animate)
         self.animation_timer.setInterval(16)  # ~60 FPS
 
-        # Sensitivity threshold - slider value (1-500) maps to threshold
-        # Lower sensitivity = higher threshold = less responsive
-        # Higher sensitivity = lower threshold = more responsive
-        self._sensitivity_value = 200
-        self._update_threshold()
-
+        self.sensitivity = 100
+        self.silence_threshold = 0.03
         self.setMinimumHeight(130)
-
-    @property
-    def sensitivity(self) -> int:
-        """Get sensitivity value (1-500)."""
-        return self._sensitivity_value
-
-    @sensitivity.setter
-    def sensitivity(self, value: int) -> None:
-        """Set gain value (0-200, where 100 = normal)."""
-        self._sensitivity_value = max(0, min(200, value))
-        self._update_threshold()
-
-    def _update_threshold(self) -> None:
-        """Update gain based on sensitivity value."""
-        # Gain controls how much we amplify the mic signal
-        # 0 = mute, 100 = 1.0x (normal), 200 = 2.0x (double)
-        # Use a fixed low threshold; gain is purely about amplification
-        self.silence_threshold = 0.03  # Fixed low threshold
-        self._gain = self._sensitivity_value / 100.0  # 0.0 to 2.0 gain
 
     def set_recording(self, recording: bool) -> None:
         """Set recording state."""
         self.is_recording = recording
         self.base_color = self.recording_color if recording else self.idle_color
-        self.waveform_data = []
         self.current_level = 0.0
-        self.target_level = 0.0
-        self.level_history.clear()
         self.phase = 0.0
 
-        if recording:
+        if self.isVisible():
             self.animation_timer.start()
-        else:
-            self.animation_timer.start()  # Keep for processing animation
         self.update()
 
-    def update_waveform(self, level: float, waveform_buffer: list[float]) -> None:
-        """Update with new audio data."""
-        self.waveform_data = waveform_buffer
-        # Apply gain based on sensitivity setting
-        # This allows quiet mics to produce visible response
-        amplified = min(1.0, level * self._gain)
-        self.target_level = amplified
-        self.level_history.append(amplified)
+    def showEvent(self, event):
+        self.animation_timer.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.animation_timer.stop()
+        super().hideEvent(event)
 
     def _animate(self) -> None:
-        """Smooth animation tick."""
-        # Smoothly interpolate towards target level
-        self.current_level += (self.target_level - self.current_level) * 0.3
-
-        # Decay target level if no new data
-        self.target_level *= 0.85
+        """Consume new levels on the paint clock, without replaying old samples."""
+        if self.is_recording:
+            peak = max((self.levels.popleft() for _ in range(len(self.levels))), default=0.0)
+            # Map speech from -50 to -10 dBFS onto the full visual range.
+            amplitude = peak * self.sensitivity / 100
+            db = 20 * math.log10(max(0.001, amplitude))
+            target = min(1.0, max(0.0, (db + 50) / 40))
+            # Follow syllables quickly, easing back down between them.
+            attack = target > self.current_level
+            self.current_level += (target - self.current_level) * (0.85 if attack else 0.22)
 
         # Advance phase for organic movement (slower when quiet)
         if self.current_level > self.silence_threshold:
@@ -100,7 +74,7 @@ class WaveformWidget(QWidget):
         else:
             self.phase += 0.02  # Very slow idle drift
 
-        self.repaint()
+        self.update()
 
     def paintEvent(self, event) -> None:
         """Paint the organic blob visualization."""
@@ -150,17 +124,9 @@ class WaveformWidget(QWidget):
                     wave2 = math.sin(angle * 3 - self.phase * 1.3) * self.current_level * 0.3
                     wave3 = math.sin(angle * 5 + self.phase * 0.7) * self.current_level * 0.2
 
-                    # Add some randomness based on level history
-                    if len(self.level_history) > 0:
-                        idx = int((i / self.blob_points) * len(self.level_history))
-                        idx = min(idx, len(self.level_history) - 1)
-                        hist_mod = list(self.level_history)[idx] * 0.2
-                    else:
-                        hist_mod = 0
+                    radius_mod = 1.0 + wave1 + wave2 + wave3
 
-                    radius_mod = 1.0 + wave1 + wave2 + wave3 + hist_mod
-
-                radius = base_radius * radius_mod * layer_factor
+                radius = base_radius * min(radius_mod, 1.18) * layer_factor
                 x = center_x + math.cos(angle) * radius
                 y = center_y + math.sin(angle) * radius
                 points.append(QPointF(x, y))
@@ -226,7 +192,7 @@ class WaveformWidget(QWidget):
 
         # Draw subtle ring around blob when actively listening
         if self.is_recording and self.current_level > self.silence_threshold:
-            ring_radius = base_radius * (1.5 + self.current_level * 0.5)
+            ring_radius = base_radius * (1.1 + self.current_level * 0.1)
             ring_color = QColor(self.base_color)
             ring_color.setAlpha(int(30 + self.current_level * 40))
 
@@ -237,3 +203,52 @@ class WaveformWidget(QWidget):
             painter.drawEllipse(QPointF(center_x, center_y), ring_radius, ring_radius)
 
         painter.end()
+
+
+class DictationOrb(QWidget):
+    """A click-through recording indicator, independent of the settings window."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+            | Qt.WindowType.WindowTransparentForInput
+        )
+        if QApplication.platformName() == "xcb":
+            # The click-through indicator must never become a separate task.
+            self.setWindowFlag(Qt.WindowType.X11BypassWindowManagerHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.waveform = WaveformWidget(self)
+        self.waveform.setFixedSize(144, 144)
+
+    def listen(self, sensitivity: int):
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        self.setScreen(screen)
+        self.waveform.sensitivity = sensitivity
+        self.waveform.set_recording(True)
+        if QApplication.platformName().startswith("wayland"):
+            # Wayland does not allow positioning top-level windows. Position the
+            # small child on a transparent, input-transparent surface instead.
+            self.showFullScreen()
+        else:
+            bounds = screen.geometry()
+            self.setFixedSize(self.waveform.size())
+            self.move(
+                bounds.x() + (bounds.width() - self.width()) // 2,
+                bounds.y() + round(bounds.height() * 2 / 3) - self.height() // 2,
+            )
+            self.show()
+            self.raise_()
+
+    def resizeEvent(self, event):
+        if QApplication.platformName().startswith("wayland"):
+            self.waveform.move(
+                (self.width() - self.waveform.width()) // 2,
+                round(self.height() * 2 / 3) - self.waveform.height() // 2,
+            )
+        super().resizeEvent(event)

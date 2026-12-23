@@ -1,6 +1,6 @@
 # Maintainer: Ben Weeks <ben.weeks@outlook.com>
 pkgname=turbo-whisper
-pkgver=1.0.2
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Voice dictation and transcription for Linux - free open source SuperWhisper alternative, speech to text (STT), voice typing, real-time, multilingual"
 arch=('any')
@@ -9,7 +9,8 @@ license=('MIT')
 depends=(
     'python>=3.10'
     'python-pyqt6'
-    'python-pyqt6-svg'
+    'qt6-svg'
+    'qt6-multimedia'
     'python-pyaudio'
     'python-numpy'
     'python-httpx'
@@ -47,4 +48,5 @@ package() {
 
     # Install desktop file
     install -Dm644 packaging/turbo-whisper.desktop "${pkgdir}/usr/share/applications/${pkgname}.desktop"
+    install -Dm644 packaging/turbo-whisper.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/turbo-whisper.svg"
 }

@@ -1,3 +1,12 @@
+turbo-whisper (1.1.0-1~ppa1) jammy; urgency=medium
+
+  * Test transcription settings with a sample and choose the server model.
+  * Add hold-to-dictate, a floating speech indicator and minimize to tray.
+  * Keep terminal prompts editable and save successfully transcribed clips.
+  * Install the orb launcher icon and include Qt multimedia for playback.
+
+ -- Ben Weeks <ben.weeks@outlook.com>  Wed, 23 Dec 2026 00:59:37 +0000
+
 turbo-whisper (1.0.2-1~ppa1) jammy; urgency=medium
 
   * Remove debug output (audio levels, integration server messages)
