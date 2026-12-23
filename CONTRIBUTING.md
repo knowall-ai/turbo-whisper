@@ -100,3 +100,27 @@ QT_QPA_PLATFORM=offscreen HF_HUB_OFFLINE=1 uv run --no-sync python -m pytest -q 
 ```
 
 Without `TURBO_WHISPER_TEST_MODEL`, ordinary unit runs skip these tests.
+
+### Short performance check
+
+With the same model and dependencies, start a fresh test process on Linux.
+
+```bash
+QT_QPA_PLATFORM=offscreen HF_HUB_OFFLINE=1 uv run --no-sync python -m pytest -qs tests/speech/test_performance.py
+```
+
+The check plays the bundled phrase three times at recording speed. The first
+batch includes model loading. The second batch and live run must reuse that
+model. CI publishes the results in the Actions job summary.
+
+| Measurement | CI limit |
+| --- | ---: |
+| First audio block above −50 dBFS to first responsive offscreen orb paint | 250 ms |
+| Cold batch release to delivery | 15 s |
+| Warm batch or live release to delivery | 7 s |
+| Peak resident memory of the Python process across all three clips | 1,536 MiB |
+
+These broad limits catch stalls and large regressions on shared Linux runners.
+Delivery ends at the typing boundary. The timing excludes desktop input and
+display hardware. The memory reading includes Qt, pytest and native libraries,
+and is a high-water mark for the whole process. Compare runs on similar CPUs.
