@@ -55,7 +55,6 @@ from .icons import (
     get_tray_icon,
 )
 from .recorder import AudioRecorder
-from .review import ClipReview
 from .typer import Typer
 from .waveform import DictationOrb, WaveformWidget
 from .window import WindowDetector
@@ -973,6 +972,8 @@ class RecordingWindow(QWidget):
             self.history_list.setItemWidget(item, widget)
 
     def _review_clip(self, text: str) -> None:
+        from .review import ClipReview
+
         dialog = ClipReview(self.config, text, self)
         dialog.exec()
         dialog.deleteLater()
