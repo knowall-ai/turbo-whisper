@@ -1,0 +1,29 @@
+# Offline dictation
+
+Cameron Weller contributed both engines in [#41](https://github.com/knowall-ai/turbo-whisper/pull/41).
+Add one example to `options.json` beside `config.json` and restart.
+
+## faster-whisper
+
+Run `uv run --with-requirements requirements-local.txt turbo-whisper`.
+Supply an existing CTranslate2 model directory including tokenizer.json and model.bin.
+The default device is CPU with int8 computation.
+
+```json
+{"transcription_backend": "local", "local_model": "/path/to/faster-whisper-tiny.en"}
+```
+
+## whisper.cpp
+
+Install whisper-cli and supply your existing GGML model. The CLI uses mono
+16 kHz PCM and a private temporary directory. CPU is the default.
+Set `whisper_cpp_use_gpu` and `whisper_cpp_require_gpu` to true to require GPU initialization.
+
+```json
+{"transcription_backend": "whisper_cpp", "whisper_cpp_model": "/path/to/ggml-base.en.bin"}
+```
+
+Click **Test** to transcribe the sample with the selected backend.
+Local errors never retry on the remote API. Removing options.json or reverting
+to a release without these features restores API mode. Review the saved endpoint
+before downgrading an offline-only installation.

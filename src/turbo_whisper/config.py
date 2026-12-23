@@ -34,6 +34,18 @@ class HistoryEntry(TypedDict, total=False):
 class Options:
     """Optional settings read from options.json, independent of legacy config saves."""
 
+    transcription_backend: str = "api"
+    local_model: str = ""
+    local_device: str = "cpu"
+    local_compute_type: str = "int8"
+    # whisper.cpp supports CPU inference and optional GPU acceleration.
+    whisper_cpp_binary: str = "whisper-cli"
+    whisper_cpp_model: str = ""
+    whisper_cpp_device: int = 0
+    whisper_cpp_timeout: float = 120.0
+    whisper_cpp_use_gpu: bool = False
+    whisper_cpp_require_gpu: bool = False
+
     transcription_timeout: float = 30.0
     show_focused_window: bool = False
     push_to_talk: bool = False
@@ -49,10 +61,9 @@ class Options:
         except FileNotFoundError:
             return cls()
         except (OSError, ValueError):
-            print("Could not read options.json. Using defaults.")
-            return cls()
+            return cls(transcription_backend="invalid")
         if not isinstance(values, dict):
-            return cls()
+            return cls(transcription_backend="invalid")
         return cls(**{f.name: values[f.name] for f in fields(cls) if f.name in values})
 
 
@@ -212,7 +223,10 @@ class Config:
 
     def uses_remote_api(self) -> bool:
         # Never route a profile from a local-only fork to the default API.
-        return self._unknown_fields.get("transcription_backend", "api") == "api"
+        return (
+            self.options.transcription_backend == "api"
+            and self._unknown_fields.get("transcription_backend", "api") == "api"
+        )
 
     def _model_path(self) -> Path:
         # A previous version can change the URL independently. Scope the model
