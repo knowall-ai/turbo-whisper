@@ -119,6 +119,10 @@ class APISettingsTests(unittest.TestCase):
             post.assert_not_called()
             save.assert_not_called()
             window.key_visible_btn.click()
+            window.api_key_input.setText(" saved ")
+            window.test_btn.click()
+            self.assertIn("re-enter", self.wait_for_result())
+            post.assert_not_called()
             window.api_key_input.clear()
             post.return_value = httpx.Response(200, json={"text": "Test"})
             window.test_btn.click()
@@ -147,7 +151,13 @@ class ConfigTests(unittest.TestCase):
                 config.save()
                 self.assertNotIn("api_model", json.loads(path.read_text()))
                 self.assertEqual(Config.load(), config)
+                with patch.object(Path, "write_text", side_effect=PermissionError):
+                    config.save()  # Saving history must not rewrite the model.
+                data = json.loads(path.read_text())
+                data["api_url"] = "https://other.example/transcribe"
+                path.write_text(json.dumps(data))
+                self.assertEqual(Config.load().api_model, "whisper-1")
                 config.api_model = "whisper-1"
                 config.save()
                 self.assertEqual(Config.load(), config)
-                self.assertFalse(path.with_name("model.txt").exists())
+                self.assertFalse(list(path.parent.glob("model-*.txt")))

@@ -195,7 +195,6 @@ Create `~/.config/turbo-whisper/config.json` (Linux/macOS) or `%APPDATA%\turbo-w
 {
   "api_url": "https://api.openai.com/v1/audio/transcriptions",
   "api_key": "sk-your-api-key",
-  "api_model": "whisper-1",
   "hotkey": ["ctrl", "shift", "space"],
   "language": "en",
   "auto_paste": true,
@@ -216,9 +215,10 @@ untouched. Click **Save Settings** to use those values for dictation.
 If you change the server hostname, port or protocol, clear or re-enter the API
 key before testing or saving. You can edit the key after clicking the eye icon.
 
-You can specify `api_model` in a hand-written config. On save, Turbo Whisper
-stores a custom model in `model.txt` alongside `config.json` so older releases
-can still read the other settings. Clearing the model restores `whisper-1`.
+Choose a model in Settings. Clearing the field restores `whisper-1`. Turbo
+Whisper stores custom models in separate `model-*.txt` files, one per URL.
+Keep the model out of `config.json` because older versions discard the whole
+configuration when they encounter an unknown field.
 
 **OpenAI API:**
 ```json
@@ -232,10 +232,11 @@ can still read the other settings. Clearing the model restores `whisper-1`.
 ```json
 {
   "api_url": "http://your-server:8000/v1/audio/transcriptions",
-  "api_key": "",
-  "api_model": "Systran/faster-whisper-base"
+  "api_key": ""
 }
 ```
+
+For this example, enter `Systran/faster-whisper-base` in the Model field.
 
 ## Usage
 
@@ -253,6 +254,10 @@ turbo-whisper
 2. Speak your text
 3. Press **Ctrl+Shift+Space** again to stop and transcribe
 4. Text is automatically typed into the focused window (wherever your cursor is)
+
+With recording storage enabled, only clips with a nonempty transcript are saved.
+Wait for transcription to finish before quitting. Closing the app during a
+request discards the in-progress recording.
 
 ### Dictate a prompt in Codex CLI
 

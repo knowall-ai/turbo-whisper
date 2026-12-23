@@ -658,9 +658,11 @@ class RecordingWindow(QWidget):
     def _on_api_key_changed(self, text: str) -> None:
         """Handle API key text changes."""
         if self._key_visible:
-            # If visible, update the actual key
+            # A whitespace-only edit must not authorize the same credential
+            # for a different server.
+            if self._actual_api_key.strip() != text.strip():
+                self._key_origin = self._api_origin()
             self._actual_api_key = text
-            self._key_origin = self._api_origin()
 
     def _toggle_key_visibility(self) -> None:
         """Toggle API key visibility."""

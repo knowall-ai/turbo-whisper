@@ -4,6 +4,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import TypedDict
 
@@ -169,14 +170,22 @@ class Config:
                 return cls()
 
             if "api_model" not in data:
-                try:
-                    model = config_path.with_name("model.txt").read_text(encoding="utf-8")
-                    config.api_model = model.strip() or cls.api_model
-                except (OSError, UnicodeError):
-                    pass
+                config.api_model = config._saved_model()
             return config
 
         return cls()
+
+    def _model_path(self) -> Path:
+        # A previous version can change the URL independently. Scope the model
+        # to its endpoint without storing a second copy of the URL or query.
+        endpoint = sha256(self.api_url.encode("utf-8")).hexdigest()
+        return self.get_config_path().with_name(f"model-{endpoint}.txt")
+
+    def _saved_model(self) -> str:
+        try:
+            return self._model_path().read_text(encoding="utf-8").strip() or Config.api_model
+        except (OSError, UnicodeError):
+            return Config.api_model
 
     def save(self) -> None:
         """Save configuration to file."""
@@ -187,10 +196,10 @@ class Config:
         # Keep their endpoint, credentials, history and privacy settings readable.
         data = vars(self).copy()
         model = data.pop("api_model")
-        model_path = config_path.with_name("model.txt")
-        if model == Config.api_model:
-            model_path.unlink(missing_ok=True)
-        else:
-            model_path.write_text(model, encoding="utf-8")
+        if model != self._saved_model():
+            if model == Config.api_model:
+                self._model_path().unlink(missing_ok=True)
+            else:
+                self._model_path().write_text(model, encoding="utf-8")
         with open(config_path, "w") as f:
             json.dump(data, f, indent=2)
