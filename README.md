@@ -283,6 +283,8 @@ With recording storage enabled, only clips with a nonempty transcript are saved.
 Wait for transcription to finish before quitting. Closing the app during a
 request discards the in-progress recording.
 
+See [Review grammar locally](docs/POLISH.md) to enable optional editing in Recent Clips.
+
 ### Dictate a prompt in Codex CLI
 
 Focus the Codex prompt in your terminal, hold **AltGr** if selected, speak,
