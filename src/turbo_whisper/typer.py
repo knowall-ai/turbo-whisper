@@ -1,5 +1,6 @@
 """Auto-type functionality - cross-platform using PyAutoGUI and evdev."""
 
+import os
 import platform
 import shutil
 import subprocess
@@ -186,17 +187,35 @@ class Typer:
             return False
 
     def _type_linux(self, text: str) -> bool:
-        """Type text on Linux using evdev UInput."""
+        """Use X11 tools only in an X11 session."""
         import time
 
         # Small delay to let focus settle after our window hides
         time.sleep(0.05)
 
+        wayland = os.getenv("XDG_SESSION_TYPE") == "wayland" or bool(os.getenv("WAYLAND_DISPLAY"))
+        if not wayland and os.getenv("DISPLAY") and shutil.which("xdotool"):
+            # Read text via stdin. This also handles leading dashes and keeps
+            # private transcripts out of process listings.
+            try:
+                subprocess.run(
+                    ["xdotool", "type", "--clearmodifiers", "--delay",
+                     str(round(self._typing_delay * 1000)), "--file", "-"],
+                    input=text.encode(), check=True,
+                    timeout=min(120, 10 + len(text) * max(0.01, self._typing_delay * 2)),
+                )
+                return True
+            except (OSError, subprocess.SubprocessError):
+                # Some text may already have landed. Never type it a second time.
+                return False
+
         if self._evdev_available and self._uinput:
             try:
                 return self._type_evdev(text)
-            except Exception as e:
-                print(f"evdev typing failed: {e}")
+            except Exception:
+                return False
+        if wayland:
+            return False
 
         # Fallback to PyAutoGUI (works on X11)
         try:
