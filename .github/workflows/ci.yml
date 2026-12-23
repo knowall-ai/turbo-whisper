@@ -148,6 +148,16 @@ jobs:
         run: |
           sudo apt-get install -y libreoffice-writer python3-uno
           uv run --no-sync python -m pytest -q tests/test_writer_integration.py --junitxml=reports/writer.xml
+      - name: Verify synthetic dictation with local Whisper
+        if: runner.os == 'Linux' && matrix.python == '3.14'
+        env:
+          TURBO_WHISPER_TEST_MODEL: ${{ runner.temp }}/tiny.en
+          HF_HUB_OFFLINE: "1"
+        run: |
+          uv pip install --only-binary :all: -r requirements-local.txt
+          uv pip check
+          bash tools/fetch_test_model.sh "$TURBO_WHISPER_TEST_MODEL"
+          uv run --no-sync python -m pytest -q tests/speech --junitxml=reports/speech.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

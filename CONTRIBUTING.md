@@ -76,3 +76,27 @@ stages a draft GitHub release containing the tested wheel, source distribution
 and SHA256SUMS. Review the release notes, checksums and build attestations
 before manually publishing the draft. This workflow does not publish to PyPI,
 AUR or a PPA.
+
+### Synthetic dictation
+
+The Linux Python 3.14 job feeds the bundled synthetic “Testing one, two,
+three” recording through the recorder, Qt signals and real CPU inference.
+Batch and live dictation must deliver the expected words once after release.
+Cancelling after a pause must discard the recognized phrase. The test uses
+a temporary profile and replaces the microphone, typing and tray interfaces.
+It needs no audio hardware, desktop session, API key or user recordings.
+
+To run this check in a development environment with the Linux dependencies
+above, use a fresh directory for the model. The setup downloads about 75 MiB
+from a pinned revision of Systran/faster-whisper-tiny.en and verifies SHA-256
+checksums. Inference uses only local files.
+
+```bash
+uv sync --locked --extra dev --extra linux --python 3.14
+uv pip install --only-binary :all: -r requirements-local.txt
+export TURBO_WHISPER_TEST_MODEL="$(mktemp -d)/tiny.en"
+bash tools/fetch_test_model.sh "$TURBO_WHISPER_TEST_MODEL"
+QT_QPA_PLATFORM=offscreen HF_HUB_OFFLINE=1 uv run --no-sync python -m pytest -q tests/speech
+```
+
+Without `TURBO_WHISPER_TEST_MODEL`, ordinary unit runs skip these tests.
