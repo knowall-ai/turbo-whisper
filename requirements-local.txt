@@ -1,0 +1,6 @@
+# Optional inference runtime, loaded only when Local model is selected.
+# Keep it separate from the desktop application's locked dependencies.
+faster-whisper==1.2.1
+
+# 1.2.1 passes metadata_errors to av.open, which PyAV 19 removed.
+av==16.1.0

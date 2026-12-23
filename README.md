@@ -229,6 +229,8 @@ clipboard paste when copying is enabled. Set `copy_to_clipboard` to `false`
 to keep dictation off the clipboard even if typing fails. On macOS, reading
 window titles may trigger an Automation permission prompt.
 
+For local inference without a transcription server, see [Offline dictation](docs/OFFLINE.md).
+
 ### API Endpoints
 
 Open Settings and enter the transcription URL, API key (if required), and model.

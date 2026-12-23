@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import tempfile
 from dataclasses import dataclass, field, fields
 from datetime import datetime
@@ -35,6 +36,18 @@ class HistoryEntry(TypedDict, total=False):
 class Options:
     """Optional settings read from options.json, independent of legacy config saves."""
 
+    transcription_backend: str = "api"
+    local_model: str = ""
+    local_device: str = "cpu"
+    local_compute_type: str = "int8"
+    # whisper.cpp supports CPU inference and optional GPU acceleration.
+    whisper_cpp_binary: str = "whisper-cli"
+    whisper_cpp_model: str = ""
+    whisper_cpp_device: int = 0
+    whisper_cpp_timeout: float = 120.0
+    whisper_cpp_use_gpu: bool = False
+    whisper_cpp_require_gpu: bool = False
+
     transcription_timeout: float = 30.0
     show_focused_window: bool = False
     push_to_talk: bool = False
@@ -48,13 +61,46 @@ class Options:
         try:
             values = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return cls()
+            values = {}
         except (OSError, ValueError):
-            print("Could not read options.json. Using defaults.")
-            return cls()
+            return cls(transcription_backend="invalid")
         if not isinstance(values, dict):
-            return cls()
-        return cls(**{f.name: values[f.name] for f in fields(cls) if f.name in values})
+            return cls(transcription_backend="invalid")
+        # A misspelled backend must never turn an offline profile into an upload.
+        known = {item.name for item in fields(cls)}
+        missing_backend = "transcription_backend" not in values and any(
+            key.startswith(("local_", "whisper_cpp_")) for key in values
+        )
+        if values.keys() - known or missing_backend:
+            values = {key: value for key, value in values.items() if key in known}
+            values["transcription_backend"] = "invalid"
+        # Remember an offline choice separately from both settings files. A
+        # missing or replaced options.json is not consent to upload recordings.
+        marker = path.with_name("offline-only")
+        backend = values.get("transcription_backend")
+        try:
+            try:
+                info = marker.lstat()
+            except FileNotFoundError:
+                if backend not in ("local", "whisper_cpp"):
+                    return cls(**values)
+                # A managed profile can pre-provision the marker before becoming
+                # read-only. Another instance can also win the first-start race.
+                try:
+                    with marker.open("xb"):
+                        pass
+                except FileExistsError:
+                    pass
+                info = marker.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size:
+                values["transcription_backend"] = "marker_error"
+            elif backend == "api":
+                marker.unlink(missing_ok=True)
+            elif backend is None:
+                values["transcription_backend"] = "invalid"
+        except OSError:
+            values["transcription_backend"] = "marker_error"
+        return cls(**values)
 
 
 @dataclass
@@ -215,7 +261,11 @@ class Config:
 
     def uses_remote_api(self) -> bool:
         # Never route a profile from a local-only fork to the default API.
-        return self._unknown_fields.get("transcription_backend", "api") == "api"
+        return self.options.transcription_backend == "api" and all(
+            key == "transcription_backend" and value == "api"
+            for key, value in self._unknown_fields.items()
+            if key.strip().casefold().replace("-", "").replace("_", "") == "transcriptionbackend"
+        )
 
     def _model_path(self) -> Path:
         # A previous version can change the URL independently. Scope the model

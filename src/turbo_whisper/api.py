@@ -1,5 +1,7 @@
 """Whisper API client - compatible with OpenAI API and faster-whisper-server."""
 
+import asyncio
+
 import httpx
 
 from .config import Config
@@ -16,6 +18,26 @@ class WhisperClient:
 
     def __init__(self, config: Config):
         self.config = config
+
+    def _offline(self):
+        backend = self.config.options.transcription_backend
+        if backend == "marker_error":
+            raise WhisperAPIError(
+                "Check the empty offline-only file beside options.json and profile permissions. "
+                "No audio sent."
+            )
+        if backend == "whisper_cpp":
+            from .whisper_cpp import WhisperCppClient
+
+            return WhisperCppClient(self.config)
+        if backend == "local":
+            from .local import LocalWhisperClient
+
+            return LocalWhisperClient(self.config)
+        raise WhisperAPIError(
+            "Check option names in options.json and transcription_backend in both settings files. "
+            "No audio sent."
+        )
 
     def _timeout(self) -> httpx.Timeout:
         """Build the request timeout.
@@ -39,10 +61,7 @@ class WhisperClient:
             Transcribed text
         """
         if not self.config.uses_remote_api():
-            raise WhisperAPIError(
-                "Local backend unavailable. No audio sent. To use the API, "
-                "remove transcription_backend from config.json and restart."
-            )
+            return await asyncio.to_thread(self.transcribe_sync, audio_data)
         headers = {}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -83,10 +102,7 @@ class WhisperClient:
     def transcribe_sync(self, audio_data: bytes) -> str:
         """Synchronous version of transcribe."""
         if not self.config.uses_remote_api():
-            raise WhisperAPIError(
-                "Local backend unavailable. No audio sent. To use the API, "
-                "remove transcription_backend from config.json and restart."
-            )
+            return self._offline().transcribe_sync(audio_data)
         headers = {}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"

@@ -419,7 +419,9 @@ class RecordingWindow(QWidget):
         model_row.addWidget(self.model_input)
         self.test_btn = QPushButton("Test")
         self.test_btn.setToolTip(
-            "Send a short synthetic speech sample using these settings. "
+            "Test the selected offline model with a bundled sample."
+            if not self.config.uses_remote_api()
+            else "Send a short synthetic speech sample using these settings. "
             "Does not record your microphone or save changes."
         )
         self.test_btn.setStyleSheet("""
@@ -808,13 +810,15 @@ class RecordingWindow(QWidget):
     def _test_api(self) -> None:
         """Test the draft settings independently of recording and auto-typing."""
         config = replace(self.config, language="en")
-        if not self._apply_api_settings(config):
+        if config.uses_remote_api() and not self._apply_api_settings(config):
             return
         self._test_current = True
         self.test_btn.setEnabled(False)
         self.test_btn.setText("Testing…")
         self.test_result.setStyleSheet("color: #ccc;")
-        self.test_result.setText("Transcribing sample…")
+        self.test_result.setText(
+            "Transcribing sample…" if config.uses_remote_api() else "Testing offline model…"
+        )
 
         def run_test():
             try:
@@ -828,7 +832,14 @@ class RecordingWindow(QWidget):
             except Exception:
                 self.api_test_finished.emit(False, "Could not run the transcription test")
             else:
-                self.api_test_finished.emit(True, "Sample transcribed successfully")
+                self.api_test_finished.emit(
+                    True,
+                    (
+                        "Sample transcribed successfully"
+                        if config.uses_remote_api()
+                        else "Offline sample transcribed successfully"
+                    ),
+                )
 
         threading.Thread(target=run_test, daemon=True).start()
 
