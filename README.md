@@ -86,7 +86,7 @@ chmod +x ~/.claude/hooks/post-response.sh
 }
 ```
 
-**Without the hook:** If Claude integration is enabled but no ready signal is received within 2 seconds, the text is copied to clipboard only (not typed). You'll see "Copied (Claude busy)" in the tray notification.
+**Without the hook:** If Claude integration is enabled but no ready signal arrives within 2 seconds, Turbo Whisper skips typing. You can paste from the clipboard if copying is enabled or retrieve the text from Recent Clips.
 
 **To disable:** Set `"claude_integration": false` in your config for immediate typing without waiting.
 
@@ -205,6 +205,28 @@ Create `~/.config/turbo-whisper/config.json` (Linux/macOS) or `%APPDATA%\turbo-w
 }
 ```
 
+### Optional settings
+
+Copy [options.example.json](options.example.json) to `options.json` beside
+`config.json`, edit the values you need and restart Turbo Whisper. These
+settings live separately so older releases can still load your main config.
+
+| Setting | Default | When to change it |
+|---|---|---|
+| `transcription_timeout` | 30 seconds | Set a read/write timeout from 1 to 600 seconds for long recordings. The connection timeout stays at most five seconds. |
+| `push_to_talk` | false | Start with **Hold** for your configured shortcut when there is no saved **Start** selection. The dropdown takes precedence after that. |
+| `wayland_evdev` | false | Use keyboard state polling for toggles in native Wayland apps if you already have permission to read the keyboard. |
+| `x11_grab` | false | Ask X11 to intercept a toggle shortcut so its letter does not reach the focused window. If the shortcut is taken, the app falls back to the normal listener. |
+| `x11_paste_mode` | false | On X11, use clipboard paste for non-US layouts. Requires `copy_to_clipboard`, xclip and xdotool. |
+| `x11_paste_hotkey` | `["ctrl", "v"]` | Set to `["ctrl", "shift", "v"]` for terminals that use this paste shortcut. Check the target app accepts it. |
+| `show_focused_window` | false | Show the initial window title in the tray tooltip during recording. Titles can include private information. This does not lock the destination. |
+
+On X11 the app tries xdotool first. The Linux evdev typing fallback assumes
+a US QWERTY layout. On Wayland, if the app cannot use uinput, it offers
+clipboard paste when copying is enabled. Set `copy_to_clipboard` to `false`
+to keep dictation off the clipboard even if typing fails. On macOS, reading
+window titles may trigger an Automation permission prompt.
+
 ### API Endpoints
 
 Open Settings and enter the transcription URL, API key (if required), and model.
@@ -264,9 +286,9 @@ request discards the in-progress recording.
 Focus the Codex prompt in your terminal, hold **AltGr** if selected, speak,
 and release it. Keep the terminal focused while Turbo Whisper transcribes.
 Auto-typing replaces line breaks and tabs with spaces in all
-applications so a transcript cannot press Enter or Tab. History and clipboard
-copies retain the original formatting. Review the prompt before pressing Enter.
-If auto-typing is unavailable, paste using your terminal's paste shortcut.
+applications so a transcript cannot press Enter or Tab. History retains the original formatting. The optional X11 paste mode puts
+the single-line version on the clipboard. Other clipboard copies keep the original formatting. Review the prompt before pressing Enter.
+If typing fails, check the tray notification before pasting. When clipboard copying is off, use Recent Clips.
 For a Codex-only setup, set `"claude_integration": false` in the configuration
 file to skip Claude Code readiness checks.
 
@@ -278,6 +300,7 @@ file to skip Claude Code readiness checks.
 |----------|--------|
 | Ctrl+Shift+Space or Ctrl+Alt+Space | Press once to start and again to finish |
 | Hold AltGr (Right Alt) or Right Ctrl | Hold the key alone to speak, then release to finish |
+| Hold your configured shortcut | Hold the full combination for half a second and release to finish. Other apps can still receive the shortcut |
 | Hold Space | Also passes Space to the focused app, which may repeat spaces or start another voice feature |
 | Esc during a hold, or Cancel Recording in the tray | Discard the recording |
 
@@ -286,7 +309,7 @@ unsaved edits intact. **Orb sensitivity** adjusts the animation only and leaves
 the recorded audio unchanged.
 
 The **Start** dropdown activates one shortcut at a time and saves it immediately.
-Quick taps and combinations pressed before the half-second threshold do not start a hold.
+Quick taps and extra keys pressed before the half-second threshold do not start a hold.
 Choose AltGr or Right Ctrl if another program uses Space. On Wayland, hold mode
 requires the Linux `evdev` dependency and access to a physical keyboard.
 
@@ -451,3 +474,12 @@ Voice dictation Linux, speech to text, STT, voice typing, transcription, transcr
 ## Credits
 
 Inspired by [SuperWhisper](https://superwhisper.com/) for macOS.
+
+Thanks to the contributors who improved dictation and desktop support.
+
+- [mattlgroff](https://github.com/mattlgroff) contributed push-to-talk [#26](https://github.com/knowall-ai/turbo-whisper/pull/26) and Wayland shortcuts [#27](https://github.com/knowall-ai/turbo-whisper/pull/27).
+- [RuntimeRacer](https://github.com/RuntimeRacer) contributed adjustable transcription timeouts [#28](https://github.com/knowall-ai/turbo-whisper/pull/28).
+- [sourman](https://github.com/sourman) contributed letter shortcuts [#34](https://github.com/knowall-ai/turbo-whisper/pull/34), X11 shortcut interception [#35](https://github.com/knowall-ai/turbo-whisper/pull/35) and xdotool typing [#36](https://github.com/knowall-ai/turbo-whisper/pull/36).
+- [marchelo23](https://github.com/marchelo23) contributed the Arch SVG dependency fix [#39](https://github.com/knowall-ai/turbo-whisper/pull/39) and focused window detection [#40](https://github.com/knowall-ai/turbo-whisper/pull/40).
+- [CameronWeller](https://github.com/CameronWeller) contributed private, atomic settings saves, keyboard handling improvements and X11 tests from [#41](https://github.com/knowall-ai/turbo-whisper/pull/41).
+- [AASanchezA](https://github.com/AASanchezA) contributed layout-independent X11 paste [#42](https://github.com/knowall-ai/turbo-whisper/pull/42).

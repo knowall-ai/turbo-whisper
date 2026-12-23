@@ -5,14 +5,20 @@ import platform
 import shutil
 import subprocess
 
+from .hotkey import is_wayland
+
 SYSTEM = platform.system()
 
 
 class Typer:
     """Types text into the currently focused window."""
 
-    def __init__(self, typing_delay_ms: int = 5, paste_mode: bool = False,
-                 paste_hotkey: list[str] | None = None):
+    def __init__(
+        self,
+        typing_delay_ms: int = 5,
+        paste_mode: bool = False,
+        paste_hotkey: list[str] | None = None,
+    ):
         self.system = SYSTEM
         self._uinput = None
         self._evdev_available = False
@@ -196,14 +202,18 @@ class Typer:
         # Small delay to let focus settle after our window hides
         time.sleep(0.05)
 
-        wayland = os.getenv("XDG_SESSION_TYPE") == "wayland" or bool(os.getenv("WAYLAND_DISPLAY"))
-        if not wayland and os.getenv("DISPLAY") and shutil.which("xdotool"):
-            if (self.paste_mode and self.paste_hotkey in (["ctrl", "v"], ["ctrl", "shift", "v"])
-                    and shutil.which("xclip")):
+        if not is_wayland() and os.getenv("DISPLAY") and shutil.which("xdotool"):
+            if (
+                self.paste_mode
+                and self.paste_hotkey in (["ctrl", "v"], ["ctrl", "shift", "v"])
+                and shutil.which("xclip")
+            ):
                 try:
                     subprocess.run(
                         ["xclip", "-selection", "clipboard", "-i"],
-                        input=text.encode(), check=True, timeout=5,
+                        input=text.encode(),
+                        check=True,
+                        timeout=5,
                     )
                 except (OSError, subprocess.SubprocessError):
                     pass  # No paste attempted. Safe to type instead.
@@ -211,7 +221,8 @@ class Typer:
                     try:
                         subprocess.run(
                             ["xdotool", "key", "--clearmodifiers", "+".join(self.paste_hotkey)],
-                            check=True, timeout=5,
+                            check=True,
+                            timeout=5,
                         )
                         return True
                     except (OSError, subprocess.SubprocessError):
@@ -220,10 +231,18 @@ class Typer:
             # private transcripts out of process listings.
             try:
                 subprocess.run(
-                    ["xdotool", "type", "--clearmodifiers", "--delay",
-                     str(round(self._typing_delay * 1000)), "--file", "-"],
-                    input=text.encode(), check=True,
-                    timeout=min(120, 10 + len(text) * max(0.01, self._typing_delay * 2)),
+                    [
+                        "xdotool",
+                        "type",
+                        "--clearmodifiers",
+                        "--delay",
+                        str(round(self._typing_delay * 1000)),
+                        "--file",
+                        "-",
+                    ],
+                    input=text.encode(),
+                    check=True,
+                    timeout=10 + len(text) * max(0.01, self._typing_delay * 2),
                 )
                 return True
             except (OSError, subprocess.SubprocessError):
@@ -235,7 +254,7 @@ class Typer:
                 return self._type_evdev(text)
             except Exception:
                 return False
-        if wayland:
+        if is_wayland():
             return False
 
         # Fallback to PyAutoGUI

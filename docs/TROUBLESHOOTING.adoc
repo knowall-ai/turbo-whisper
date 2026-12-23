@@ -28,6 +28,12 @@
 |**xdotool types into wrong window**
 |xdotool only works for XWayland apps, not native Wayland apps like VS Code or Ghostty. Ensure evdev is working (see above) for native Wayland support.
 
+|**Multiple app instances running**
+|Quit Turbo Whisper through the tray. Check that the desktop launcher and autostart entry point to the same installation, then reopen the app.
+
+|**Hotkey not working on Wayland**
+|Check for conflicts with desktop shortcuts. If pynput only responds in XWayland apps and you already have access to the keyboard, enable `wayland_evdev` in `options.json`. Without keyboard access, use the tray controls or configure the desktop portal.
+
 |**No window title in the recording tray tooltip**
 |Enable `show_focused_window` in `options.json` and restart. KDE Wayland needs `kdotool`. Native GNOME Wayland does not provide window titles. The tooltip shows the initial title only. Keep the intended input focused until delivery finishes.
 

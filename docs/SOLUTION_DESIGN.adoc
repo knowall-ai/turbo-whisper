@@ -209,9 +209,13 @@ sudo udevadm trigger
 
 === Current Implementation
 
-The Start dropdown selects one input mode. Toggle shortcuts use **pynput** or the optional desktop portal. A hold begins when the selected key has been down alone for 500 ms. Releasing it ends capture. Escape cancels the recording. The tray remains available for manual recording and cancellation.
+The Start dropdown selects one input mode. Toggle shortcuts use **pynput** or the optional desktop portal. A hold begins when exactly the selected key or combination has been down for 500 ms. Releasing it ends capture. Escape cancels the recording. The tray remains available for manual recording and cancellation.
 
 On Linux, hold mode queries the current key state of accessible keyboards through evdev. The app does not grab devices, suppress normal keys or save key events. X11 can fall back to pynput, which is also used on Windows and macOS. On Wayland, if physical keyboard access is unavailable, the app returns to toggle mode to avoid missing key releases.
+
+The optional Wayland toggle backend reuses the same evdev state queries and checks device access before activation. It ignores typing devices created by Turbo Whisper. The optional X11 toggle backend grabs the configured combination and checks for conflicts before starting its listener. Both fall back to the regular toggle backend on setup failure.
+
+On X11, optional clipboard paste uses only the clipboard selection. Direct typing passes text to xdotool over standard input. A failed operation may have delivered part of the text, so the app offers a manual paste instead of replaying the keystrokes.
 
 == Window Focus Management
 

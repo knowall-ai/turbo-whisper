@@ -40,7 +40,7 @@ from . import __version__
 from .api import WhisperAPIError, WhisperClient
 from .config import Config
 from .hold import HOLD_KEYS, EvdevHotkeyManager, HoldShortcut
-from .hotkey import create_hotkey_manager
+from .hotkey import create_hotkey_manager, is_wayland
 from .icons import (
     get_check_icon,
     get_chevron_down_icon,
@@ -1100,7 +1100,7 @@ class TurboWhisper:
         self.config = Config.load()
         # Native Wayland can activate a fullscreen overlay despite the no-focus
         # flag. Prefer a small, precisely positioned XWayland window if available.
-        if os.getenv("XDG_SESSION_TYPE") == "wayland" and os.getenv("DISPLAY"):
+        if is_wayland() and os.getenv("DISPLAY"):
             os.environ.setdefault("QT_QPA_PLATFORM", "xcb;wayland")
         self.app = QApplication(sys.argv)
         self.app.setDesktopFileName("turbo-whisper")
@@ -1110,9 +1110,10 @@ class TurboWhisper:
         # Components
         self.recorder = AudioRecorder(self.config)
         self.client = WhisperClient(self.config)
-        self.typer = Typer(typing_delay_ms=self.config.typing_delay_ms,
-                           paste_mode=self.config.copy_to_clipboard and self.config.options.x11_paste_mode,
-                           paste_hotkey=self.config.options.x11_paste_hotkey)
+        self.typer = Typer(
+            typing_delay_ms=self.config.typing_delay_ms,
+            paste_hotkey=self.config.options.x11_paste_hotkey,
+        )
         self.signals = SignalBridge()
         self.window_detector = WindowDetector()
         self._recording_token = 0
@@ -1244,16 +1245,23 @@ class TurboWhisper:
             picker = self.window.shortcut_combo
             picker.setCurrentIndex(picker.findData("+".join(combo)))
         if not key:
-            if (self.config.options.wayland_evdev is True
-                    and sys.platform.startswith("linux") and os.getenv("XDG_SESSION_TYPE") == "wayland"):
+            if (
+                self.config.options.wayland_evdev is True
+                and sys.platform.startswith("linux")
+                and is_wayland()
+            ):
                 try:
-                    self.hotkey_manager = EvdevHotkeyManager(combo, self.signals.toggle_recording.emit)
+                    self.hotkey_manager = EvdevHotkeyManager(
+                        combo, self.signals.toggle_recording.emit
+                    )
                 except (ImportError, OSError, ValueError):
                     pass  # Try the regular toggle backend without changing device permissions.
             try:
                 if self.hotkey_manager is None:
                     self.hotkey_manager = create_hotkey_manager(
-                        combo, self.signals.toggle_recording.emit, x11_grab=self.config.options.x11_grab
+                        combo,
+                        self.signals.toggle_recording.emit,
+                        x11_grab=self.config.options.x11_grab,
                     )
                 if self.hotkey_manager:
                     self.hotkey_manager.start()
@@ -1261,7 +1269,8 @@ class TurboWhisper:
                 self.hotkey_manager = None
             if self.hotkey_manager is None:
                 self.tray.showMessage(
-                    "Turbo Whisper", "Shortcut unavailable. Choose another or use the tray.",
+                    "Turbo Whisper",
+                    "Shortcut unavailable. Choose another or use the tray.",
                     QSystemTrayIcon.MessageIcon.Warning,
                 )
             if combo != self.config.hotkey:
@@ -1504,14 +1513,16 @@ class TurboWhisper:
                 )
 
             # Copy to clipboard
-            copied = self.config.copy_to_clipboard and self.typer.copy_to_clipboard(text)
+            allow_copy = self.config.copy_to_clipboard is True
+            copied = allow_copy and self.typer.copy_to_clipboard(text)
 
             # Type into focused window (wait for Claude if running)
             if self.config.auto_paste:
                 ready = self._wait_for_claude_ready()
+                self.typer.paste_mode = allow_copy and self.config.options.x11_paste_mode is True
                 if ready and self.typer.type_text(text):
                     return
-                if copied or (ready and self.typer.copy_to_clipboard(text)):
+                if copied or (allow_copy and ready and self.typer.copy_to_clipboard(text)):
                     self.tray.showMessage(
                         "Turbo Whisper",
                         (

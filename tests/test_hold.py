@@ -55,6 +55,7 @@ class HoldTests(unittest.TestCase):
         manager._keyboard = Mock()
         manager.current_keys = set()
         manager.current_chars = set()
+        manager.hotkey_chars = set()
         manager.callback = None
         kb = manager._keyboard.Key
         for key in (kb.shift_l, kb.ctrl_l, kb.alt_gr):
@@ -207,7 +208,7 @@ class HoldTests(unittest.TestCase):
         with (
             patch("turbo_whisper.main.create_hotkey_manager") as create,
             patch.object(self.hold, "_find_keyboards"),
-            patch.dict(os.environ, XDG_SESSION_TYPE="x11"),
+            patch.dict(os.environ, XDG_SESSION_TYPE="x11", WAYLAND_DISPLAY=""),
             patch("turbo_whisper.hold.HotkeyManager") as native,
         ):
 
@@ -298,8 +299,60 @@ class HoldTests(unittest.TestCase):
     def test_paste_hint_when_typing_falls_back_to_clipboard(self):
         app = self.make_app()
         app.typer.type_text.return_value = False
+        app.config.copy_to_clipboard = True
         app.typer.copy_to_clipboard.return_value = True
         with patch.object(app.config, "add_to_history"):
             app._on_transcription_complete("original\nformat", None)
         app.typer.copy_to_clipboard.assert_called_once_with("original\nformat")
         self.assertIn("Paste", app.tray.showMessage.call_args.args[1])
+
+    def test_disabling_copy_also_disables_paste_and_clipboard_fallback(self):
+        from turbo_whisper.config import Options
+
+        app = self.make_app()
+        app.config.options = Options(x11_paste_mode=True)
+        app.config.copy_to_clipboard = True
+        with patch.object(app.config, "add_to_history"):
+            app._on_transcription_complete("test", None)
+            self.assertTrue(app.typer.paste_mode)
+            app.config.copy_to_clipboard = False
+            app.typer.copy_to_clipboard.reset_mock()
+            app.typer.type_text.return_value = False
+            app._on_transcription_complete("private", None)
+            self.assertFalse(app.typer.paste_mode)
+            app.typer.copy_to_clipboard.assert_not_called()
+
+    def test_combo_hold_requires_full_chord_and_release_stops_once(self):
+        app = self.make_app()
+        picker = app.window.shortcut_combo
+        with (
+            patch.object(self.hold, "_find_keyboards"),
+            patch.dict(os.environ, XDG_SESSION_TYPE="x11", WAYLAND_DISPLAY=""),
+            patch("turbo_whisper.hold.HotkeyManager") as native,
+        ):
+            app._choose_shortcut("hold:combo")
+            self.assertEqual(self.hold.key, "combo")
+            native.assert_called_once_with(["ctrl", "shift", "space"], None)
+            self.assertIn("Ctrl+Shift+Space", picker.itemText(picker.findData("hold:combo")))
+            for down, when in [
+                (False, 0),
+                (True, 1),
+                (True, 1.51),
+                (False, 2),
+                (False, 2.1),
+                (False, 3),
+            ]:
+                self.hold._update(down, False, False, when)
+            self.assertEqual(self.events, ["start", "stop"])
+
+    def test_window_tooltip_ignores_stale_and_late_results(self):
+        app = self.make_app()
+        app._recording_token = 2
+        app.is_recording = True
+        app._on_focused_window_detected("old", 1)
+        app.tray.setToolTip.assert_not_called()
+        app._on_focused_window_detected("editor", 2)
+        self.assertIn("editor", app.tray.setToolTip.call_args.args[0])
+        app.is_recording = False
+        app._on_focused_window_detected("late", 2)
+        app.tray.setToolTip.assert_called_once()

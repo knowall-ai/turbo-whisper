@@ -17,9 +17,7 @@ def is_wayland() -> bool:
 
     Set TURBO_WHISPER_USE_PORTAL=1 to try the portal backend.
     """
-    if os.environ.get("TURBO_WHISPER_USE_PORTAL") == "1":
-        return os.environ.get("XDG_SESSION_TYPE") == "wayland"
-    return False  # Default to pynput (works via XWayland)
+    return os.getenv("XDG_SESSION_TYPE") == "wayland" or bool(os.getenv("WAYLAND_DISPLAY"))
 
 
 def _format_hotkey_for_portal(hotkey_combo: list[str]) -> str:
@@ -226,12 +224,16 @@ class HotkeyManager:
         kb = self._keyboard.Key
         keys = self.current_keys.copy()
         if name == "combo":
-            required = {key for key in self.hotkey_combo if not isinstance(key, self._keyboard.KeyCode)}
+            required = {
+                key for key in self.hotkey_combo if not isinstance(key, self._keyboard.KeyCode)
+            }
             # Generic modifiers are added alongside their left/right variants.
             allowed = required.copy()
             for generic, left, right in (
-                (kb.ctrl, kb.ctrl_l, kb.ctrl_r), (kb.alt, kb.alt_l, kb.alt_r),
-                (kb.shift, kb.shift_l, kb.shift_r), (kb.cmd, kb.cmd_l, kb.cmd_r),
+                (kb.ctrl, kb.ctrl_l, kb.ctrl_r),
+                (kb.alt, kb.alt_l, kb.alt_r),
+                (kb.shift, kb.shift_l, kb.shift_r),
+                (kb.cmd, kb.cmd_l, kb.cmd_r),
             ):
                 if generic in required:
                     allowed.update((left, right))
@@ -239,7 +241,7 @@ class HotkeyManager:
                     allowed.add(generic)
             chars = self.current_chars.copy()
             down = required <= keys and self.hotkey_chars <= chars
-            return down, bool(keys - allowed or chars - self.hotkey_chars), kb.esc in keys
+            return down, bool(keys - allowed or self._char_down), kb.esc in keys
         if name == "alt_gr":
             # XKB can report ISO_Level3_Shift instead of Alt_R.
             down = bool(keys & {kb.alt_r, kb.alt_gr}) or any(
@@ -317,7 +319,7 @@ class HotkeyManager:
         kb = self._keyboard
         # Track character keys separately
         if char := self._character(key):
-            if self.callback is None and not self.hotkey_combo:
+            if self.callback is None and char not in self.hotkey_chars:
                 # In hold mode the layout can change between press and release
                 # (e.g. Shift+1). Only the presence of a chord matters.
                 self._char_down = True
@@ -365,8 +367,10 @@ class HotkeyManager:
         kb = self._keyboard
         # Clear character keys
         if char := self._character(key):
-            if self.callback is None and not self.hotkey_combo:
+            if self.callback is None and char not in self.hotkey_chars:
                 self._char_down = False
+                # A modifier change can change the character on key-up.
+                self.current_chars.clear()
                 return
             self.current_chars.discard(char)
         else:
@@ -407,7 +411,7 @@ class X11GrabHotkeyManager:
     """Consume an X11 shortcut without leaking its key into the focused app."""
 
     def __init__(self, hotkey_combo, callback, on_deactivate=None):
-        from Xlib import X, XK, error
+        from Xlib import XK, X, error
         from Xlib.display import Display
 
         self.callback = callback
@@ -421,11 +425,13 @@ class X11GrabHotkeyManager:
         try:
             mod, self._keycode = self._resolve(self._disp)
             if not self._keycode:
-                raise ValueError("X11 shortcut needs exactly one non-modifier key")
+                raise ValueError("Use a modified shortcut or a function key for X11 grabs")
             self._masks = []
             # Discover actual lock modifiers. Mod5 may instead be AltGr.
-            lock_codes = {self._disp.keysym_to_keycode(XK.string_to_keysym(k))
-                          for k in ("Num_Lock", "Scroll_Lock", "Caps_Lock")} - {0}
+            lock_codes = {
+                self._disp.keysym_to_keycode(XK.string_to_keysym(k))
+                for k in ("Num_Lock", "Scroll_Lock", "Caps_Lock")
+            } - {0}
             variants = {mod}
             for index, keycodes in enumerate(self._disp.get_modifier_mapping()):
                 if lock_codes.intersection(keycodes):
@@ -465,7 +471,7 @@ class X11GrabHotkeyManager:
                 mod |= modifiers[generic]
             else:
                 keys.append(key)
-        if len(keys) != 1 or (not mod and len(keys[0]) == 1):
+        if len(keys) != 1 or (not mod and keys[0] not in {f"f{i}" for i in range(1, 25)}):
             return None, None
         special = {
             "space": "space",
@@ -474,7 +480,10 @@ class X11GrabHotkeyManager:
             "esc": "Escape",
             "backspace": "BackSpace",
         }
-        name = special.get(keys[0], keys[0].upper() if keys[0].startswith("f") and keys[0][1:].isdigit() else keys[0])
+        name = special.get(
+            keys[0],
+            keys[0].upper() if keys[0].startswith("f") and keys[0][1:].isdigit() else keys[0],
+        )
         return mod, disp.keysym_to_keycode(XK.string_to_keysym(name))
 
     def _run(self):
@@ -485,6 +494,8 @@ class X11GrabHotkeyManager:
             while self._running:
                 if pending is None and not self._disp.pending_events():
                     if not select.select([self._disp.fileno()], [], [], 0.15)[0]:
+                        continue
+                    if not self._disp.pending_events():
                         continue
                 event = pending if pending is not None else self._disp.next_event()
                 pending = None
@@ -553,7 +564,7 @@ def create_hotkey_manager(
         PortalHotkeyManager for Wayland
         None if no backend is available
     """
-    if is_wayland():
+    if is_wayland() and os.getenv("TURBO_WHISPER_USE_PORTAL") == "1":
         try:
             manager = PortalHotkeyManager(hotkey_combo, callback)
             print("Using xdg-desktop-portal for global hotkeys (Wayland)")
@@ -569,8 +580,12 @@ def create_hotkey_manager(
         # On X11, prefer a server-side XGrabKey so the hotkey's letter is
         # swallowed (not typed into the focused window). Fall back to the
         # pynput passive listener if xlib is unavailable.
-        if (x11_grab is True and sys.platform.startswith("linux") and os.getenv("DISPLAY")
-                and not os.getenv("WAYLAND_DISPLAY") and os.getenv("XDG_SESSION_TYPE") != "wayland"):
+        if (
+            x11_grab is True
+            and sys.platform.startswith("linux")
+            and os.getenv("DISPLAY")
+            and not is_wayland()
+        ):
             try:
                 mgr = X11GrabHotkeyManager(hotkey_combo, callback)
                 print("Using X11 XGrabKey for global hotkey (key is swallowed)")

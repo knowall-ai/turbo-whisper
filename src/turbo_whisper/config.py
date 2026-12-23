@@ -90,6 +90,7 @@ class Config:
     typing_delay_ms: int = 5  # Milliseconds between keystrokes (increase if terminal freezes)
 
     options: Options = field(default_factory=Options, kw_only=True)
+    _unknown_fields: dict = field(default_factory=dict, kw_only=True, repr=False)
 
     # Claude Code integration
     claude_integration: bool = True  # Enable integration server for Claude Code
@@ -183,6 +184,8 @@ class Config:
             try:
                 with open(config_path) as f:
                     data = json.load(f)
+                if not isinstance(data, dict):
+                    raise TypeError("Expected a JSON object in config.json")
                 # Migrate old string-based history to new format
                 if "history" in data and data["history"]:
                     migrated = []
@@ -194,7 +197,7 @@ class Config:
                             # New format: dict with text and timestamp
                             migrated.append(entry)
                     data["history"] = migrated
-                known = {item.name for item in fields(cls)} - {"options"}
+                known = {item.name for item in fields(cls)} - {"options", "_unknown_fields"}
                 config = cls(**{k: v for k, v in data.items() if k in known}, options=options)
                 config._unknown_fields = {k: v for k, v in data.items() if k not in known}
             except (json.JSONDecodeError, TypeError) as e:
@@ -209,7 +212,7 @@ class Config:
 
     def uses_remote_api(self) -> bool:
         # Never route a profile from a local-only fork to the default API.
-        return getattr(self, "_unknown_fields", {}).get("transcription_backend", "api") == "api"
+        return self._unknown_fields.get("transcription_backend", "api") == "api"
 
     def _model_path(self) -> Path:
         # A previous version can change the URL independently. Scope the model
@@ -225,14 +228,18 @@ class Config:
 
     def save(self) -> None:
         """Save configuration to file."""
-        config_path = self.get_config_path()
+        config_path = self.get_config_path().resolve()
         config_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Older releases discard the entire config on unknown JSON fields.
         # Keep their endpoint, credentials, history and privacy settings readable.
         data = {
-            **getattr(self, "_unknown_fields", {}),
-            **{item.name: getattr(self, item.name) for item in fields(self) if item.name != "options"},
+            **self._unknown_fields,
+            **{
+                item.name: getattr(self, item.name)
+                for item in fields(self)
+                if item.name not in ("options", "_unknown_fields")
+            },
         }
         model = data.pop("api_model")
         if model != self._saved_model():

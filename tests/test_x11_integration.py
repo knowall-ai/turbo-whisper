@@ -79,3 +79,13 @@ def test_conflicting_grab_is_detected_before_worker_start():
             X11GrabHotkeyManager(["ctrl", "j"], lambda: None)
     finally:
         first.stop()
+
+
+def test_never_grab_unmodified_typing_keys():
+    from turbo_whisper.hotkey import X11GrabHotkeyManager
+
+    for key in ["space", "enter", "esc", "tab", "backspace", "w"]:
+        with pytest.raises(ValueError):
+            X11GrabHotkeyManager([key], lambda: None)
+    manager = X11GrabHotkeyManager(["f8"], lambda: None)
+    manager.stop()

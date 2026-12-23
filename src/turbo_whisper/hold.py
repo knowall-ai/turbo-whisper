@@ -1,12 +1,11 @@
 """Hold a single key to record and release it to transcribe."""
 
-import os
 import sys
 import time
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from .hotkey import HotkeyManager
+from .hotkey import HotkeyManager, is_wayland
 
 HOLD_KEYS = {"alt_gr": "AltGr (Right Alt)", "ctrl_r": "Right Ctrl", "space": "Space"}
 HOLD_SECONDS = 0.5
@@ -28,13 +27,9 @@ def _key_groups(hotkey_combo, ecodes):
         generic = key.removesuffix("_l").removesuffix("_r")
         if generic in names:
             sides = (
-                ["LEFT", "RIGHT"]
-                if key == generic
-                else ["RIGHT" if key.endswith("_r") else "LEFT"]
+                ["LEFT", "RIGHT"] if key == generic else ["RIGHT" if key.endswith("_r") else "LEFT"]
             )
-            groups.append(
-                {getattr(ecodes, "KEY_" + side + names[generic]) for side in sides}
-            )
+            groups.append({getattr(ecodes, "KEY_" + side + names[generic]) for side in sides})
         else:
             name = special.get(key, key.upper())
             if not (
@@ -92,14 +87,15 @@ class HoldShortcut(QObject):
         if not key:
             return True
         if key == "combo":
-            if not combo or "esc" in combo:
+            if not combo or any(k.lower() == "esc" for k in combo):
                 return False
             if sys.platform.startswith("linux"):
                 try:
                     from evdev import ecodes
+
                     self._groups = _key_groups(combo, ecodes)
                 except (ImportError, ValueError):
-                    if os.getenv("XDG_SESSION_TYPE") == "wayland":
+                    if is_wayland():
                         return False
         elif key not in HOLD_KEYS:
             return False
@@ -108,7 +104,7 @@ class HoldShortcut(QObject):
         if sys.platform.startswith("linux") and (key != "combo" or self._groups):
             self._find_keyboards()
         if not self.devices:
-            if os.getenv("XDG_SESSION_TYPE") == "wayland":
+            if is_wayland():
                 self.key = ""
                 return False
             try:
@@ -151,8 +147,11 @@ class HoldShortcut(QObject):
                 device.close()
                 continue
             if (
-                (all(group.intersection(keys) for group in self._groups)
-                 if self._groups else self._code in keys)
+                (
+                    all(group.intersection(keys) for group in self._groups)
+                    if self._groups
+                    else self._code in keys
+                )
                 and ecodes.KEY_SPACE in keys
                 and device.name not in ("turbo-whisper-keyboard", "ydotoold virtual device")
             ):
@@ -178,7 +177,12 @@ class HoldShortcut(QObject):
                     return
             if self._groups:
                 down = all(group & keys for group in self._groups)
-                self._update(down, bool(keys.difference(*self._groups)), self.key == "combo" and self._escape in keys, now)
+                self._update(
+                    down,
+                    bool(keys.difference(*self._groups)),
+                    self.key == "combo" and self._escape in keys,
+                    now,
+                )
             else:
                 self._update(self._code in keys, len(keys) > 1, self._escape in keys, now)
         else:
@@ -210,11 +214,13 @@ class HoldShortcut(QObject):
                     self._active = True
                     self.started.emit()
 
+
 class EvdevHotkeyManager(HoldShortcut):
     """Non-exclusive Wayland toggles using the same snapshots as single-key holds."""
 
     def __init__(self, combo, callback):
         from evdev import ecodes
+
         super().__init__()
         self._groups = _key_groups(combo, ecodes)
         self._seen = set()

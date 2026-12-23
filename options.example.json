@@ -1,3 +1,9 @@
 {
-  "transcription_timeout": 30
+  "transcription_timeout": 30,
+  "push_to_talk": false,
+  "wayland_evdev": false,
+  "x11_grab": false,
+  "x11_paste_mode": false,
+  "x11_paste_hotkey": ["ctrl", "v"],
+  "show_focused_window": false
 }

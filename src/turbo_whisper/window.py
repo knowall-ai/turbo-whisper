@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from typing import Optional
 
+from .hotkey import is_wayland
+
 SYSTEM = platform.system()
 
 
@@ -20,7 +22,7 @@ class WindowDetector:
         if self.system == "Linux":
             self.xdotool_available = shutil.which("xdotool") is not None
             self.kdotool_available = shutil.which("kdotool") is not None
-            self.is_wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or bool(os.getenv("WAYLAND_DISPLAY"))
+            self.is_wayland = is_wayland()
             self.desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
 
     def get_focused_window_name(self) -> Optional[str]:

@@ -1,4 +1,5 @@
 """X11 command selection without affecting the user's desktop."""
+
 import os
 import subprocess
 from unittest.mock import patch
@@ -13,7 +14,11 @@ def x11(monkeypatch):
     monkeypatch.setenv("DISPLAY", ":test")
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    with patch.object(Typer, "_setup_linux"), patch("shutil.which", return_value="tool"), patch("subprocess.run") as run:
+    with (
+        patch.object(Typer, "_setup_linux"),
+        patch("shutil.which", return_value="tool"),
+        patch("subprocess.run") as run,
+    ):
         typer = Typer(typing_delay_ms=7)
         typer.system = "Linux"
         yield typer, run
@@ -40,7 +45,7 @@ def test_clipboard_only_never_primary(x11):
     typer.paste_mode = True
     assert typer.type_text("zy\nnext")
     copy, paste = run.call_args_list
-    assert copy.args[0] == ["xclip","-selection","clipboard","-i"]
+    assert copy.args[0] == ["xclip", "-selection", "clipboard", "-i"]
     assert copy.kwargs["input"] == b"zy next"
     assert paste.args[0][-1] == "ctrl+v"
 
