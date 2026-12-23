@@ -47,4 +47,5 @@ package() {
 
     # Install desktop file
     install -Dm644 packaging/turbo-whisper.desktop "${pkgdir}/usr/share/applications/${pkgname}.desktop"
+    install -Dm644 packaging/turbo-whisper.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/turbo-whisper.svg"
 }

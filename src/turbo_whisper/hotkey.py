@@ -1,6 +1,7 @@
 """Global hotkey handling with platform-specific backends."""
 
 import os
+import sys
 import threading
 import time
 from typing import Callable
@@ -172,7 +173,7 @@ class PortalHotkeyManager:
 class HotkeyManager:
     """Manages global hotkey registration using pynput (X11/Windows/macOS)."""
 
-    def __init__(self, hotkey_combo: list[str], callback: Callable[[], None]):
+    def __init__(self, hotkey_combo: list[str], callback: Callable[[], None] | None):
         """
         Initialize hotkey manager.
 
@@ -198,6 +199,28 @@ class HotkeyManager:
     def _get_char_keys(self, combo: list[str]) -> set:
         """Extract single character keys from combo."""
         return {k.lower() for k in combo if len(k) == 1}
+
+    def hold_state(self, name: str) -> tuple[bool, bool, bool]:
+        """Snapshot the native listener's key state for the optional hold shortcut."""
+        kb = self._keyboard.Key
+        keys = self.current_keys.copy()
+        if name == "alt_gr":
+            # XKB can report ISO_Level3_Shift instead of Alt_R.
+            down = bool(keys & {kb.alt_r, kb.alt_gr}) or any(
+                getattr(key, "vk", None) == 0xFE03 for key in keys
+            )
+            keys = {key for key in keys if getattr(key, "vk", None) != 0xFE03}
+            keys.difference_update((kb.alt, kb.alt_r, kb.alt_gr))
+            if sys.platform == "win32":
+                # Windows synthesizes left Ctrl for AltGr.
+                keys.difference_update((kb.ctrl, kb.ctrl_l))
+        elif name == "ctrl_r":
+            down = kb.ctrl_r in keys
+            keys.difference_update((kb.ctrl, kb.ctrl_r))
+        else:
+            down = kb.space in keys
+            keys.discard(kb.space)
+        return down, bool(keys or self.current_chars), kb.esc in keys
 
     def _parse_hotkey(self, combo: list[str]) -> set:
         """Parse hotkey string names to pynput keys."""
@@ -262,6 +285,9 @@ class HotkeyManager:
             self.current_keys.add(kb.Key.ctrl)
         if key in (kb.Key.shift_l, kb.Key.shift_r):
             self.current_keys.add(kb.Key.shift)
+
+        if self.callback is None:
+            return  # HoldShortcut only needs the current state.
 
         # Check if hotkey combo is pressed (special keys + char keys)
         special_keys_match = self.hotkey_combo.issubset(self.current_keys)

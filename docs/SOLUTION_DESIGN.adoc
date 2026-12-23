@@ -209,11 +209,15 @@ sudo udevadm trigger
 
 === Current Implementation
 
-Turbo Whisper uses **pynput** for global hotkeys. On Wayland, pynput works through XWayland compatibility layer, which is more reliable than the experimental xdg-desktop-portal GlobalShortcuts API.
+The Start dropdown selects one input mode. Toggle shortcuts use **pynput** or the optional desktop portal. A hold begins when the selected key has been down alone for 500 ms. Releasing it ends capture. Escape cancels the recording. The tray remains available for manual recording and cancellation.
+
+On Linux, hold mode queries the current key state of accessible keyboards through evdev. The app does not grab devices, suppress normal keys or save key events. X11 can fall back to pynput, which is also used on Windows and macOS. On Wayland, if physical keyboard access is unavailable, the app returns to toggle mode to avoid missing key releases.
 
 == Window Focus Management
 
-The recording window is designed to appear without stealing focus from the user's current application. This ensures dictated text is typed into the correct window.
+The tray opens the main window. Dictation uses a separate transparent, click-through orb on the screen containing the pointer, centered horizontally and two thirds of the way down. Green indicates recording and orange indicates processing. The app hides the orb after text delivery, cancellation or failure.
+
+The recorder reads at most 16 ms at a time for visualization. A bounded queue passes RMS levels to the animation timer. The orb responds quickly to peaks and eases back between words. Orb sensitivity affects only the display.
 
 === Qt Window Flags
 
@@ -224,6 +228,7 @@ self.setWindowFlags(
     | Qt.WindowType.WindowStaysOnTopHint
     | Qt.WindowType.Tool
     | Qt.WindowType.WindowDoesNotAcceptFocus
+    | Qt.WindowType.WindowTransparentForInput
 )
 self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 ----
@@ -234,7 +239,8 @@ self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
 === Platform Notes
 
-* **Windows/Linux**: Both flags work as expected
+* **X11 / XWayland**: The app prefers a small unmanaged overlay when an X display is available so the orb stays out of the taskbar. An explicit `QT_QPA_PLATFORM` setting takes precedence.
+* **Native Wayland**: The compositor controls top-level placement. The orb is positioned inside a transparent fullscreen surface. If the compositor gives the overlay focus, the app hides it before typing to return focus to the previous input.
 * **macOS**: `Tool` windows already don't steal focus; additional flags provide extra safety
 
 == Platform-Specific Permissions

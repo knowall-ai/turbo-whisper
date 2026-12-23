@@ -40,8 +40,14 @@
 |**Audio device indices keep changing**
 |PipeWire can reassign device indices dynamically. Use the device name in the app's dropdown rather than relying on a specific index. Or set `input_device_index: null` in config to use system default.
 
-|**App window doesn't appear when pressing hotkey**
-|Check if another instance is running: `pgrep -af turbo`. Kill stale instances. Verify hotkey in config matches what you're pressing.
+|**Only the orb appears during recording**
+|This is expected. Green means recording. Orange means the app is processing or entering your text. Open the tray menu and choose Show Window to change the Start dropdown.
+
+|**Holding a key does nothing**
+|Select a Hold option in Start. Hold just that key for half a second and wait for the green orb. On Wayland, check that evdev can read your keyboard. The app falls back to the toggle shortcut if no supported keyboard is available.
+
+|**Holding Space inserts spaces or triggers another voice feature**
+|Choose Hold AltGr or Hold Right Ctrl. Turbo Whisper leaves physical keys available to other apps.
 
 |**Transcription API errors**
 |Click *Test* in Settings to transcribe a short synthetic sample before saving. For authentication errors, check the API key. For a timeout, check the host, port and network route. If a self-hosted server disconnects while loading a model, check its logs and try a smaller model such as `Systran/faster-whisper-base`.
