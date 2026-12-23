@@ -1,6 +1,7 @@
 """Audio recording functionality."""
 
 import io
+import shutil
 import subprocess
 import sys
 import threading
@@ -57,6 +58,7 @@ class AudioRecorder:
         self.config = config
         self.audio = pyaudio.PyAudio()
         self.stream = None
+        self._process = None
         self.frames: list[bytes] = []
         self.is_recording = False
         self.level_callback = None
@@ -105,6 +107,8 @@ class AudioRecorder:
         if self.is_recording:
             return
 
+        if self._record_thread and self._record_thread.is_alive():
+            raise RuntimeError("The previous microphone session has not stopped")
         self.level_callback = level_callback
         self.frames = []
         self.overflows = 0
@@ -114,14 +118,32 @@ class AudioRecorder:
         if level_callback:
             self._read_size = min(self._read_size, max(1, self.config.sample_rate * 16 // 1000))
 
-        # Larger PortAudio buffers can batch reads for over 80 ms on PipeWire.
-        self.stream = self.audio.open(
-            format=pyaudio.paInt16,
-            channels=self.config.channels,
-            rate=self.config.sample_rate,
-            input=True,
-            frames_per_buffer=self._read_size,
-        )
+        selected = self.config.input_device_index
+        if sys.platform.startswith("linux") and isinstance(selected, str):
+            if not shutil.which("parec"):
+                raise OSError("Install parec or select System Default")
+            command = [
+                "parec",
+                "--raw",
+                "--format=s16le",
+                f"--rate={self.config.sample_rate}",
+                f"--channels={self.config.channels}",
+                "--latency-msec=20",
+                "--process-time-msec=20",
+            ]
+            command.append(f"--device={selected}")
+            self._process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            )
+        else:
+            self.stream = self.audio.open(
+                format=pyaudio.paInt16,
+                channels=self.config.channels,
+                rate=self.config.sample_rate,
+                input=True,
+                frames_per_buffer=self._read_size,
+                input_device_index=selected if isinstance(selected, int) else None,
+            )
 
         self.is_recording = True
         self._record_thread = threading.Thread(target=self._record_loop, daemon=True)
@@ -130,21 +152,31 @@ class AudioRecorder:
         except RuntimeError:
             self.is_recording = False
             self._record_thread = None
-            self.stream.close()
-            self.stream = None
+            self.stop()
             raise
 
     def _record_loop(self) -> None:
         """Recording loop."""
-        while self.is_recording and self.stream:
+        process, stream = self._process, self.stream
+        # Drain the child pipe through EOF, including a partial final block.
+        while process or (self.is_recording and stream):
             try:
-                try:
-                    data = self.stream.read(self._read_size, exception_on_overflow=True)
-                except OSError as error:
-                    if error.errno != pyaudio.paInputOverflowed:
-                        raise
-                    self.overflows += 1
-                    continue
+                if process:
+                    data = process.stdout.read(self._read_size * self.config.channels * 2)
+                    if not data:
+                        if self.is_recording and isinstance(process.poll(), int):
+                            self._read_failed = True
+                        break
+                else:
+                    try:
+                        data = stream.read(self._read_size, exception_on_overflow=True)
+                    except OSError as error:
+                        if error.errno != pyaudio.paInputOverflowed:
+                            raise
+                        self.overflows += 1
+                        continue
+                if not data or len(data) % (2 * self.config.channels):
+                    raise OSError("Incomplete microphone frame")
                 self.frames.append(data)
 
                 if self.level_callback:
@@ -161,12 +193,32 @@ class AudioRecorder:
         """Stop recording and return WAV data."""
         self.is_recording = False
 
+        if self._process:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait(timeout=1)
         if self._record_thread:
-            self._record_thread.join(timeout=1.0)
-
+            self._record_thread.join(timeout=2)
+            if self._record_thread.is_alive():
+                raise RuntimeError("Microphone did not stop cleanly")
+        if self._process:
+            self._process.stdout.close()
+            self._process = None
         if self.stream:
             stream, self.stream = self.stream, None
             try:
+                # Snapshot once. Never chase samples arriving after release.
+                available = stream.get_read_available()
+                if not self._read_failed and isinstance(available, int) and available > 0:
+                    try:
+                        self.frames.append(stream.read(available, exception_on_overflow=True))
+                    except OSError as error:
+                        if error.errno != pyaudio.paInputOverflowed:
+                            raise
+                        self.overflows += 1
                 stream.stop_stream()
             finally:
                 stream.close()
@@ -176,7 +228,7 @@ class AudioRecorder:
         wav_buffer = io.BytesIO()
         with wave.open(wav_buffer, "wb") as wf:
             wf.setnchannels(self.config.channels)
-            wf.setsampwidth(self.audio.get_sample_size(pyaudio.paInt16))
+            wf.setsampwidth(2)
             wf.setframerate(self._actual_sample_rate)
             wf.writeframes(b"".join(self.frames))
 
@@ -184,7 +236,6 @@ class AudioRecorder:
 
     def cleanup(self) -> None:
         """Clean up audio resources."""
-        self.is_recording = False
-        if self.stream:
-            self.stream.close()
+        if self.stream or self._process:
+            self.stop()
         self.audio.terminate()

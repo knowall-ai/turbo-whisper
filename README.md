@@ -205,6 +205,10 @@ Create `~/.config/turbo-whisper/config.json` (Linux/macOS) or `%APPDATA%\turbo-w
 }
 ```
 
+On Linux, selecting a specific PipeWire microphone uses `parec` from
+`pulseaudio-utils`. System Default uses PortAudio. Both paths drain buffered
+audio on release before sending the clip for transcription.
+
 ### Optional settings
 
 Copy [options.example.json](options.example.json) to `options.json` beside

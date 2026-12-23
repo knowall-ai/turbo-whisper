@@ -768,10 +768,12 @@ class RecordingWindow(QWidget):
             pw_sources = get_pipewire_sources()
             if pw_sources:
                 for src in pw_sources:
-                    idx = src["id"]  # PipeWire source ID
+                    idx = src["name"]  # Stable even when source numbers change
                     name = src["description"]
                     display = f"{name} (48000Hz)"
                     self.mic_combo.addItem(display, idx)
+                    if self.config.input_device_index in (src["id"], idx):
+                        self.mic_combo.setCurrentIndex(self.mic_combo.count() - 1)
                 return
 
         # Fallback to PyAudio device enumeration
