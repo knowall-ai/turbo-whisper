@@ -56,6 +56,7 @@ class PortalHotkeyManager:
         self._loop = None
         self._thread = None
         self._session = None
+        self._receivers = []
 
         # D-Bus setup
         DBusGMainLoop(set_as_default=True)
@@ -69,11 +70,17 @@ class PortalHotkeyManager:
 
     def _on_activated(self, session_handle, shortcut_id, timestamp, options):
         """Handle shortcut activation."""
-        if shortcut_id == "turbo-whisper-toggle":
+        if (
+            self._running
+            and session_handle == self._session
+            and shortcut_id == "turbo-whisper-toggle"
+        ):
             self.callback()
 
     def _on_session_created(self, response, results):
         """Handle session creation response."""
+        if not self._running:
+            return
         if response != 0:
             print(f"Portal: Failed to create session (response={response})")
             return
@@ -86,13 +93,14 @@ class PortalHotkeyManager:
         print(f"Portal: Session created: {self._session}")
 
         # Register Activated signal on the session path (not desktop path)
-        self._bus.add_signal_receiver(
+        receiver = self._bus.add_signal_receiver(
             self._on_activated,
             signal_name="Activated",
             dbus_interface="org.freedesktop.portal.GlobalShortcuts",
             bus_name="org.freedesktop.portal.Desktop",
             path=self._session,
         )
+        self._receivers.append(receiver)
         print(f"Portal: Listening for Activated on {self._session}")
 
         # Bind the shortcut
@@ -142,13 +150,14 @@ class PortalHotkeyManager:
             )
 
             # Listen for response
-            self._bus.add_signal_receiver(
+            receiver = self._bus.add_signal_receiver(
                 self._on_session_created,
                 signal_name="Response",
                 dbus_interface="org.freedesktop.portal.Request",
                 bus_name="org.freedesktop.portal.Desktop",
                 path=reply,
             )
+            self._receivers.append(receiver)
 
             print("Portal: Creating session...")
 
@@ -164,6 +173,16 @@ class PortalHotkeyManager:
     def stop(self) -> None:
         """Stop listening for hotkeys."""
         self._running = False
+        for receiver in self._receivers:
+            receiver.remove()
+        self._receivers.clear()
+        if self._session:
+            try:
+                session = self._bus.get_object("org.freedesktop.portal.Desktop", self._session)
+                session.Close(dbus_interface="org.freedesktop.portal.Session", timeout=1)
+            except self._dbus.DBusException as error:
+                print(f"Portal: Failed to close shortcut session: {error}")
+            self._session = None
         if self._loop:
             self._loop.quit()
             self._loop = None
@@ -191,6 +210,7 @@ class HotkeyManager:
         self.hotkey_chars = self._get_char_keys(hotkey_combo)
         self.current_keys = set()
         self.current_chars = set()
+        self._char_down = False
         self.listener = None
         self._running = False
         self._last_trigger = 0
@@ -220,7 +240,7 @@ class HotkeyManager:
         else:
             down = kb.space in keys
             keys.discard(kb.space)
-        return down, bool(keys or self.current_chars), kb.esc in keys
+        return down, bool(keys or self._char_down), kb.esc in keys
 
     def _parse_hotkey(self, combo: list[str]) -> set:
         """Parse hotkey string names to pynput keys."""
@@ -274,6 +294,11 @@ class HotkeyManager:
         kb = self._keyboard
         # Track character keys separately
         if hasattr(key, "char") and key.char:
+            if self.callback is None:
+                # In hold mode the layout can change between press and release
+                # (e.g. Shift+1). Only the presence of a chord matters.
+                self._char_down = True
+                return
             self.current_chars.add(key.char.lower())
         else:
             self.current_keys.add(key)
@@ -309,6 +334,9 @@ class HotkeyManager:
         kb = self._keyboard
         # Clear character keys
         if hasattr(key, "char") and key.char:
+            if self.callback is None:
+                self._char_down = False
+                return
             self.current_chars.discard(key.char.lower())
         else:
             self.current_keys.discard(key)

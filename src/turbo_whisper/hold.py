@@ -31,6 +31,7 @@ class HoldShortcut(QObject):
 
     def _reset(self):
         self._since = None
+        self._released_at = None
         self._blocked = False
         self._active = False
 
@@ -94,7 +95,11 @@ class HoldShortcut(QObject):
                 device = InputDevice(path)
             except OSError:
                 continue
-            keys = device.capabilities().get(ecodes.EV_KEY, [])
+            try:
+                keys = device.capabilities().get(ecodes.EV_KEY, [])
+            except OSError:
+                device.close()
+                continue
             if (
                 self._code in keys
                 and ecodes.KEY_SPACE in keys
@@ -125,6 +130,15 @@ class HoldShortcut(QObject):
             self._update(*self.hotkey_manager.hold_state(self.key), now)
 
     def _update(self, down: bool, chord: bool, cancel: bool, now: float):
+        # X11 autorepeat can briefly report Space up between repeated presses.
+        if self.hotkey_manager and self.key == "space" and not cancel:
+            if down:
+                self._released_at = None
+            elif self._since is not None:
+                if self._released_at is None:
+                    self._released_at = now
+                if now - self._released_at < 0.05:
+                    return
         if cancel or not down:
             active = self._active
             self._reset()

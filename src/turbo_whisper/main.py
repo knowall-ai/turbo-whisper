@@ -810,7 +810,7 @@ class RecordingWindow(QWidget):
             self.test_result.setText(
                 "Enter a full HTTP or HTTPS API URL"
                 if not origin
-                else "Server changed. Clear or re-enter the API key."
+                else "Server changed. Clear the API key, then re-enter it if needed."
             )
             return False
         config.api_url = self.api_url_input.text().strip()
@@ -1284,7 +1284,7 @@ class TurboWhisper:
         levels.clear()
         try:
             self.recorder.start(level_callback=levels.append)
-        except OSError as error:
+        except (OSError, ValueError, RuntimeError) as error:
             self._held_recording = False
             self.tray.showMessage(
                 "Turbo Whisper",
@@ -1310,9 +1310,11 @@ class TurboWhisper:
         self._update_icons(recording=False)
 
         # Stop recording and discard audio
-        self.recorder.stop()
-
-        # Hide window
+        try:
+            self.recorder.stop()
+        except Exception:
+            self._on_transcription_error("Microphone disconnected while cancelling.")
+            return
         self.orb.hide()
 
         self.tray.showMessage(
@@ -1339,19 +1341,24 @@ class TurboWhisper:
         self.orb.waveform.set_recording(False)
 
         # Stop recording and get audio
-        audio_data = self.recorder.stop()
+        try:
+            audio_data = self.recorder.stop()
+        except Exception:
+            self._on_transcription_error("Recording interrupted. Check your microphone and retry.")
+            return
+        if self.recorder.overflows:
+            self.tray.showMessage(
+                "Turbo Whisper",
+                "Some audio was dropped. Check the transcript for missing words.",
+                QSystemTrayIcon.MessageIcon.Warning,
+            )
 
         # Keep each recording with its own request. Only persist clips with text.
         store_recording = self.config.store_recordings
         recorded_at = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
 
         def transcribe():
-            try:
-                text = self.client.transcribe_sync(audio_data)
-            except WhisperAPIError as e:
-                self.signals.transcription_error.emit(str(e))
-                return
-
+            text = self.client.transcribe_sync(audio_data)
             audio_filename = None
             if text and store_recording and audio_data:
                 try:
@@ -1363,7 +1370,18 @@ class TurboWhisper:
                     print(f"Warning: Could not save audio: {e}")
             self.signals.transcription_complete.emit(text, audio_filename)
 
-        threading.Thread(target=transcribe, daemon=True).start()
+        def run():
+            try:
+                transcribe()
+            except WhisperAPIError as e:
+                self.signals.transcription_error.emit(str(e))
+            except Exception:
+                self.signals.transcription_error.emit("Transcription failed. Please retry.")
+
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except RuntimeError:
+            self._on_transcription_error("Could not start transcription. Please retry.")
 
     def _is_claude_running(self) -> bool:
         """Check if Claude Code process is running."""
@@ -1420,36 +1438,44 @@ class TurboWhisper:
     def _deliver_text(self, text: str, audio_filename: str | None) -> None:
         if text:
             # Save to history (with audio file if available)
-            self.config.add_to_history(text, audio_file=audio_filename)
-            self.window._refresh_history()
+            try:
+                self.config.add_to_history(text, audio_file=audio_filename)
+                self.window._refresh_history()
+            except OSError:
+                self.tray.showMessage(
+                    "Turbo Whisper",
+                    "Could not save this clip to Recent Clips.",
+                    QSystemTrayIcon.MessageIcon.Warning,
+                )
 
             # Copy to clipboard
-            if self.config.copy_to_clipboard:
-                self.typer.copy_to_clipboard(text)
+            copied = self.config.copy_to_clipboard and self.typer.copy_to_clipboard(text)
 
             # Type into focused window (wait for Claude if running)
             if self.config.auto_paste:
-                if self._wait_for_claude_ready():
-                    if not self.typer.type_text(text):
-                        self.tray.showMessage(
-                            "Turbo Whisper",
-                            "Typing failed. Find your text in Recent Clips.",
-                            QSystemTrayIcon.MessageIcon.Warning,
-                        )
-                else:
-                    # Timeout waiting for Claude - just show copied message
+                ready = self._wait_for_claude_ready()
+                if ready and self.typer.type_text(text):
+                    return
+                if copied or (ready and self.typer.copy_to_clipboard(text)):
                     self.tray.showMessage(
                         "Turbo Whisper",
-                        "Copied (Claude busy)",
+                        (
+                            "Copied to clipboard. Paste into your input."
+                            if ready
+                            else "Claude is busy. Copied to clipboard."
+                        ),
                         QSystemTrayIcon.MessageIcon.Information,
-                        2000,
+                    )
+                else:
+                    self.tray.showMessage(
+                        "Turbo Whisper",
+                        "Could not enter text. Check Recent Clips.",
+                        QSystemTrayIcon.MessageIcon.Warning,
                     )
             else:
                 self.tray.showMessage(
                     "Turbo Whisper",
-                    f"Transcribed: {text[:50]}..."
-                    if len(text) > 50
-                    else f"Transcribed: {text}",
+                    f"Transcribed: {text[:50]}..." if len(text) > 50 else f"Transcribed: {text}",
                     QSystemTrayIcon.MessageIcon.Information,
                     2000,
                 )

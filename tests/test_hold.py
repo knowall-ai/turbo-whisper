@@ -12,7 +12,8 @@ from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 
 from turbo_whisper.config import Config
 from turbo_whisper.hold import HoldShortcut
-from turbo_whisper.main import DictationOrb, RecordingWindow, TurboWhisper
+from turbo_whisper.hotkey import HotkeyManager, PortalHotkeyManager
+from turbo_whisper.main import DictationOrb, RecordingWindow, SignalBridge, TurboWhisper
 
 
 class HoldTests(unittest.TestCase):
@@ -48,6 +49,59 @@ class HoldTests(unittest.TestCase):
         self.hold._update(False, False, False, 41)
         self.hold._update(False, False, False, 42)
         self.assertEqual(self.events, ["start", "stop"])
+
+    def test_native_hold_survives_shifted_release_and_windows_altgr(self):
+        manager = HotkeyManager.__new__(HotkeyManager)
+        manager._keyboard = Mock()
+        manager.current_keys = set()
+        manager.current_chars = set()
+        manager.callback = None
+        kb = manager._keyboard.Key
+        for key in (kb.shift_l, kb.ctrl_l, kb.alt_gr):
+            key.char = None
+        manager._on_press(kb.shift_l)
+        manager._on_press(Mock(char="!", vk=33))
+        manager._on_release(kb.shift_l)
+        manager._on_release(Mock(char="1", vk=49))
+        with patch("turbo_whisper.hotkey.sys.platform", "win32"):
+            manager._on_press(kb.ctrl_l)
+            manager._on_press(kb.alt_gr)
+            self.assertEqual(manager.hold_state("alt_gr"), (True, False, False))
+            manager._on_release(kb.alt_gr)
+            manager._on_release(kb.ctrl_l)
+            self.assertEqual(manager.hold_state("alt_gr"), (False, False, False))
+
+    def test_space_autorepeat_gap_on_native_listener(self):
+        self.hold.hotkey_manager = Mock()
+        self.hold.key = "space"
+        for down, when in [
+            (True, 0),
+            (False, 0.4),
+            (True, 0.425),
+            (True, 0.6),
+            (False, 1),
+            (True, 1.025),
+            (False, 2),
+        ]:
+            self.hold._update(down, False, False, when)
+        self.assertEqual(self.events, ["start"])
+        self.hold._update(False, False, False, 2.06)
+        self.assertEqual(self.events, ["start", "stop"])
+
+    def test_portal_switch_removes_old_callbacks(self):
+        portal = PortalHotkeyManager.__new__(PortalHotkeyManager)
+        portal._loop = None
+        portal._running = True
+        portal._session = "/test"
+        portal._bus = Mock()
+        receiver = Mock()
+        portal._receivers = [receiver]
+        portal.callback = Mock()
+        portal.stop()
+        receiver.remove.assert_called_once()
+        portal._bus.get_object.return_value.Close.assert_called_once()
+        portal._on_activated("/test", "turbo-whisper-toggle", 1, {})
+        portal.callback.assert_not_called()
 
     def test_escape_disarms_until_release_and_device_loss_cancels(self):
         self.hold._update(True, False, False, 0)
@@ -97,6 +151,7 @@ class HoldTests(unittest.TestCase):
             "typer",
         ):
             setattr(app, name, Mock())
+        app.recorder.overflows = 0
         return app
 
     def test_minimize_restores_compact_and_expanded_windows_without_cancelling(self):
@@ -217,3 +272,34 @@ class HoldTests(unittest.TestCase):
         app._on_transcription_error("No server")
         self.assertFalse(app.orb.isVisible())
         self.assertFalse(app._processing)
+
+    def test_recording_recovers_after_stop_and_worker_errors(self):
+        app = self.make_app()
+        app.signals = SignalBridge()
+        app.signals.transcription_error.connect(app._on_transcription_error)
+        app.client = Mock()
+        app.client.transcribe_sync.side_effect = RuntimeError("private details")
+        app.recorder.stop.side_effect = [OSError("unplugged"), b"audio", b"audio"]
+        with patch("turbo_whisper.main.threading.Thread") as thread:
+            thread.side_effect = lambda target, daemon: Mock(start=target)
+            for _ in range(2):
+                app._start_hold()
+                self.assertTrue(app.is_recording)
+                app._release_hold()
+                self.assertFalse(app._processing)
+                self.assertFalse(app.orb.isVisible())
+                app.toggle_action.setEnabled.assert_called_with(True)
+        self.assertEqual(app.tray.showMessage.call_count, 2)
+        self.assertNotIn("private details", str(app.tray.showMessage.call_args))
+        app._start_hold()
+        self.assertTrue(app.is_recording)
+        app._cancel_recording()
+
+    def test_paste_hint_when_typing_falls_back_to_clipboard(self):
+        app = self.make_app()
+        app.typer.type_text.return_value = False
+        app.typer.copy_to_clipboard.return_value = True
+        with patch.object(app.config, "add_to_history"):
+            app._on_transcription_complete("original\nformat", None)
+        app.typer.copy_to_clipboard.assert_called_once_with("original\nformat")
+        self.assertIn("Paste", app.tray.showMessage.call_args.args[1])

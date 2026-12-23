@@ -157,7 +157,7 @@ class Typer:
             text: Text to type
 
         Returns:
-            True if successful, False otherwise
+            True only when the text was typed. The caller handles clipboard fallback.
         """
         if not text:
             return False
@@ -168,7 +168,7 @@ class Typer:
         type_keys = (
             self._type_pyautogui if self.system in ("Windows", "Darwin") else self._type_linux
         )
-        return type_keys(keys) or self.copy_to_clipboard(text)
+        return type_keys(keys)
 
     def _type_pyautogui(self, text: str) -> bool:
         """Type text using PyAutoGUI (Windows/macOS)."""
