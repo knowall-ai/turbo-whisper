@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -27,6 +27,26 @@ class HistoryEntry(TypedDict, total=False):
     text: str
     timestamp: str  # ISO format
     audio_file: str  # Filename (not full path) of WAV recording
+
+
+@dataclass(frozen=True)
+class Options:
+    """Optional settings read from options.json, independent of legacy config saves."""
+
+    transcription_timeout: float = 30.0
+
+    @classmethod
+    def load(cls, path: Path) -> "Options":
+        try:
+            values = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return cls()
+        except (OSError, ValueError):
+            print("Could not read options.json. Using defaults.")
+            return cls()
+        if not isinstance(values, dict):
+            return cls()
+        return cls(**{f.name: values[f.name] for f in fields(cls) if f.name in values})
 
 
 @dataclass
@@ -61,6 +81,8 @@ class Config:
     copy_to_clipboard: bool = True
     language: str = "en"
     typing_delay_ms: int = 5  # Milliseconds between keystrokes (increase if terminal freezes)
+
+    options: Options = field(default_factory=Options, kw_only=True)
 
     # Claude Code integration
     claude_integration: bool = True  # Enable integration server for Claude Code
@@ -149,6 +171,7 @@ class Config:
         """Load configuration from file or create default."""
         config_path = cls.get_config_path()
 
+        options = Options.load(config_path.with_name("options.json"))
         if config_path.exists():
             try:
                 with open(config_path) as f:
@@ -164,16 +187,16 @@ class Config:
                             # New format: dict with text and timestamp
                             migrated.append(entry)
                     data["history"] = migrated
-                config = cls(**data)
+                config = cls(**data, options=options)
             except (json.JSONDecodeError, TypeError) as e:
                 print(f"Warning: Could not load config: {e}")
-                return cls()
+                return cls(options=options)
 
             if "api_model" not in data:
                 config.api_model = config._saved_model()
             return config
 
-        return cls()
+        return cls(options=options)
 
     def _model_path(self) -> Path:
         # A previous version can change the URL independently. Scope the model
@@ -195,6 +218,7 @@ class Config:
         # Older releases discard the entire config on unknown JSON fields.
         # Keep their endpoint, credentials, history and privacy settings readable.
         data = vars(self).copy()
+        data.pop("options")
         model = data.pop("api_model")
         if model != self._saved_model():
             if model == Config.api_model:
