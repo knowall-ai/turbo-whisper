@@ -87,24 +87,34 @@ class HoldShortcut(QObject):
         self.key = ""
         self._groups = []
 
-    def configure(self, key: str) -> bool:
+    def configure(self, key: str, combo: list[str] | None = None) -> bool:
         self.stop()
         if not key:
             return True
-        if key not in HOLD_KEYS:
+        if key == "combo":
+            if not combo or "esc" in combo:
+                return False
+            if sys.platform.startswith("linux"):
+                try:
+                    from evdev import ecodes
+                    self._groups = _key_groups(combo, ecodes)
+                except (ImportError, ValueError):
+                    if os.getenv("XDG_SESSION_TYPE") == "wayland":
+                        return False
+        elif key not in HOLD_KEYS:
             return False
         self.key = key
         self._seen = set()
-        if sys.platform.startswith("linux"):
+        if sys.platform.startswith("linux") and (key != "combo" or self._groups):
             self._find_keyboards()
         if not self.devices:
             if os.getenv("XDG_SESSION_TYPE") == "wayland":
                 self.key = ""
                 return False
             try:
-                self.hotkey_manager = HotkeyManager([], None)
+                self.hotkey_manager = HotkeyManager(combo if key == "combo" else [], None)
                 self.hotkey_manager.start()
-            except (ImportError, OSError):
+            except (ImportError, OSError, ValueError):
                 self.stop()
                 return False
         # A key already down when enabling the shortcut must first be released.
@@ -168,7 +178,7 @@ class HoldShortcut(QObject):
                     return
             if self._groups:
                 down = all(group & keys for group in self._groups)
-                self._update(down, bool(keys.difference(*self._groups)), False, now)
+                self._update(down, bool(keys.difference(*self._groups)), self.key == "combo" and self._escape in keys, now)
             else:
                 self._update(self._code in keys, len(keys) > 1, self._escape in keys, now)
         else:
@@ -176,7 +186,7 @@ class HoldShortcut(QObject):
 
     def _update(self, down: bool, chord: bool, cancel: bool, now: float):
         # X11 autorepeat can briefly report Space up between repeated presses.
-        if self.hotkey_manager and self.key == "space" and not cancel:
+        if self.hotkey_manager and self.key in ("space", "combo") and not cancel:
             if down:
                 self._released_at = None
             elif self._since is not None:

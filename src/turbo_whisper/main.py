@@ -234,6 +234,7 @@ class RecordingWindow(QWidget):
         for key, label in HOLD_KEYS.items():
             suffix = " (also types spaces)" if key == "space" else ""
             self.shortcut_combo.addItem(f"Hold {label}{suffix}", f"hold:{key}")
+        self.shortcut_combo.addItem(f"Hold {toggle.title()}", "hold:combo")
         self.shortcut_combo.setToolTip(
             "Start / stop: press once to record and again to finish. "
             "Hold: press alone for half a second and release to transcribe. "
@@ -247,7 +248,9 @@ class RecordingWindow(QWidget):
         arrow_layout.setContentsMargins(0, 0, 6, 0)
         arrow_layout.addWidget(arrow, alignment=Qt.AlignmentFlag.AlignRight)
         saved = self.shortcuts.value("hold_key", "", type=str)
-        if saved in HOLD_KEYS:
+        if not self.shortcuts.contains("hold_key") and self.config.options.push_to_talk is True:
+            saved = "combo"
+        if saved in HOLD_KEYS or saved == "combo":
             self.shortcut_combo.setCurrentIndex(self.shortcut_combo.findData(f"hold:{saved}"))
         self.shortcut_combo.activated.connect(
             lambda index: self.shortcut_changed.emit(self.shortcut_combo.itemData(index))
@@ -1231,7 +1234,7 @@ class TurboWhisper:
             self.hotkey_manager.stop()
         self.hotkey_manager = None
         self.hold.stop()
-        if key and not self.hold.configure(key):
+        if key and not self.hold.configure(key, combo):
             self.tray.showMessage(
                 "Turbo Whisper",
                 "Hold unavailable. Check keyboard access. Using the start / stop shortcut.",
@@ -1263,6 +1266,8 @@ class TurboWhisper:
                 )
             if combo != self.config.hotkey:
                 self.config.hotkey = combo
+                picker = self.window.shortcut_combo
+                picker.setItemText(picker.findData("hold:combo"), "Hold " + "+".join(combo).title())
                 self.config.save()
         self.window.shortcuts.setValue("hold_key", key)
         self.window.shortcuts.sync()
@@ -1273,9 +1278,10 @@ class TurboWhisper:
             self._toggle_recording()
 
     def _shortcut_hint(self) -> str:
-        if self.hold.key:
-            return f"Hold {HOLD_KEYS[self.hold.key]} to talk, release to transcribe"
         hotkey = "+".join(k.title() for k in self.config.hotkey)
+        if self.hold.key:
+            label = HOLD_KEYS.get(self.hold.key, hotkey)
+            return f"Hold {label} to talk, release to transcribe"
         return f"Press {hotkey} to start or stop recording"
 
     def _start_hold(self) -> None:

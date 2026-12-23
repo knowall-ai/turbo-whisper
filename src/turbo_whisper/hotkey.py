@@ -225,6 +225,21 @@ class HotkeyManager:
         """Snapshot the native listener's key state for the optional hold shortcut."""
         kb = self._keyboard.Key
         keys = self.current_keys.copy()
+        if name == "combo":
+            required = {key for key in self.hotkey_combo if not isinstance(key, self._keyboard.KeyCode)}
+            # Generic modifiers are added alongside their left/right variants.
+            allowed = required.copy()
+            for generic, left, right in (
+                (kb.ctrl, kb.ctrl_l, kb.ctrl_r), (kb.alt, kb.alt_l, kb.alt_r),
+                (kb.shift, kb.shift_l, kb.shift_r), (kb.cmd, kb.cmd_l, kb.cmd_r),
+            ):
+                if generic in required:
+                    allowed.update((left, right))
+                elif left in required or right in required:
+                    allowed.add(generic)
+            chars = self.current_chars.copy()
+            down = required <= keys and self.hotkey_chars <= chars
+            return down, bool(keys - allowed or chars - self.hotkey_chars), kb.esc in keys
         if name == "alt_gr":
             # XKB can report ISO_Level3_Shift instead of Alt_R.
             down = bool(keys & {kb.alt_r, kb.alt_gr}) or any(
@@ -302,7 +317,7 @@ class HotkeyManager:
         kb = self._keyboard
         # Track character keys separately
         if char := self._character(key):
-            if self.callback is None:
+            if self.callback is None and not self.hotkey_combo:
                 # In hold mode the layout can change between press and release
                 # (e.g. Shift+1). Only the presence of a chord matters.
                 self._char_down = True
@@ -350,7 +365,7 @@ class HotkeyManager:
         kb = self._keyboard
         # Clear character keys
         if char := self._character(key):
-            if self.callback is None:
+            if self.callback is None and not self.hotkey_combo:
                 self._char_down = False
                 return
             self.current_chars.discard(char)

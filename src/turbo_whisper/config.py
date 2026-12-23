@@ -35,6 +35,7 @@ class Options:
 
     transcription_timeout: float = 30.0
     show_focused_window: bool = False
+    push_to_talk: bool = False
     wayland_evdev: bool = False
     x11_grab: bool = False
     x11_paste_mode: bool = False
