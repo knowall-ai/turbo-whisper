@@ -248,6 +248,17 @@ turbo-whisper
 3. Press **Ctrl+Shift+Space** again to stop and transcribe
 4. Text is automatically typed into the focused window (wherever your cursor is)
 
+### Dictate a prompt in Codex CLI
+
+Focus the Codex prompt in your terminal, press the recording shortcut, speak,
+and press the shortcut again. Keep the terminal focused while Turbo Whisper
+transcribes. Auto-typing replaces line breaks and tabs with spaces in all
+applications so a transcript cannot press Enter or Tab. History and clipboard
+copies retain the original formatting. Review the prompt before pressing Enter.
+If auto-typing is unavailable, paste using your terminal's paste shortcut.
+For a Codex-only setup, set `"claude_integration": false` in the configuration
+file to skip Claude Code readiness checks.
+
 ### Keyboard Shortcuts
 
 | Shortcut | Action |
