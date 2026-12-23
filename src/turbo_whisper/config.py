@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import tempfile
 from dataclasses import dataclass, field, fields
 from datetime import datetime
@@ -81,18 +82,22 @@ class Options:
             try:
                 info = marker.lstat()
             except FileNotFoundError:
-                if backend in ("local", "whisper_cpp"):
-                    # For managed profiles an administrator can pre-create this
-                    # empty file before making the directory read-only.
+                if backend not in ("local", "whisper_cpp"):
+                    return cls(**values)
+                # A managed profile can pre-provision the marker before becoming
+                # read-only. Another instance can also win the first-start race.
+                try:
                     with marker.open("xb"):
                         pass
-            else:
-                if marker.is_symlink() or not marker.is_file() or info.st_size:
-                    values["transcription_backend"] = "marker_error"
-                elif backend == "api":
-                    marker.unlink()
-                elif backend is None:
-                    values["transcription_backend"] = "invalid"
+                except FileExistsError:
+                    pass
+                info = marker.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size:
+                values["transcription_backend"] = "marker_error"
+            elif backend == "api":
+                marker.unlink(missing_ok=True)
+            elif backend is None:
+                values["transcription_backend"] = "invalid"
         except OSError:
             values["transcription_backend"] = "marker_error"
         return cls(**values)

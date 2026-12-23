@@ -45,9 +45,10 @@ or explicitly select the API. The marker contains no speech or credentials.
 For a managed read-only profile, create this empty file before locking the
 directory. Transcription stops if Turbo Whisper cannot establish this safeguard.
 
-To deliberately resume remote
-transcription, verify the endpoint first and set `transcription_backend` to
-`api` in options.json. If an older fork stored a local `transcription_backend`
+To resume remote transcription, verify the endpoint first and set
+`transcription_backend` to `api` in options.json. Turbo Whisper must be able to
+remove the empty marker. A non-empty file or an undeletable marker blocks uploads.
+If an older fork stored a local `transcription_backend`
 in config.json, remove that legacy field too. Restart after editing.
 An older release may ignore offline settings and send audio to the saved endpoint.
 Review the saved endpoint before downgrading an offline-only installation.
