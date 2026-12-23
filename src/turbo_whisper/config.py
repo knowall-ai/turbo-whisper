@@ -78,24 +78,23 @@ class Options:
         marker = path.with_name("offline-only")
         backend = values.get("transcription_backend")
         try:
-            if backend in ("local", "whisper_cpp"):
-                try:
+            try:
+                info = marker.lstat()
+            except FileNotFoundError:
+                if backend in ("local", "whisper_cpp"):
+                    # For managed profiles an administrator can pre-create this
+                    # empty file before making the directory read-only.
                     with marker.open("xb"):
                         pass
-                except FileExistsError:
-                    if not marker.is_file():
-                        raise
-            elif backend == "api":
-                marker.unlink(missing_ok=True)
-            elif backend is None:
-                try:
-                    marker.lstat()
-                except FileNotFoundError:
-                    pass  # Existing API profiles need no new settings.
-                else:
+            else:
+                if marker.is_symlink() or not marker.is_file() or info.st_size:
+                    values["transcription_backend"] = "marker_error"
+                elif backend == "api":
+                    marker.unlink()
+                elif backend is None:
                     values["transcription_backend"] = "invalid"
         except OSError:
-            values["transcription_backend"] = "invalid"
+            values["transcription_backend"] = "marker_error"
         return cls(**values)
 
 
