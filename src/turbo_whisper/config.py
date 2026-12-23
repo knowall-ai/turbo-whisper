@@ -61,7 +61,7 @@ class Options:
         try:
             values = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return cls()
+            values = {}
         except (OSError, ValueError):
             return cls(transcription_backend="invalid")
         if not isinstance(values, dict):
@@ -73,6 +73,29 @@ class Options:
         )
         if values.keys() - known or missing_backend:
             values = {key: value for key, value in values.items() if key in known}
+            values["transcription_backend"] = "invalid"
+        # Remember an offline choice separately from both settings files. A
+        # missing or replaced options.json is not consent to upload recordings.
+        marker = path.with_name("offline-only")
+        backend = values.get("transcription_backend")
+        try:
+            if backend in ("local", "whisper_cpp"):
+                try:
+                    with marker.open("xb"):
+                        pass
+                except FileExistsError:
+                    if not marker.is_file():
+                        raise
+            elif backend == "api":
+                marker.unlink(missing_ok=True)
+            elif backend is None:
+                try:
+                    marker.lstat()
+                except FileNotFoundError:
+                    pass  # Existing API profiles need no new settings.
+                else:
+                    values["transcription_backend"] = "invalid"
+        except OSError:
             values["transcription_backend"] = "invalid"
         return cls(**values)
 
@@ -238,7 +261,7 @@ class Config:
         return self.options.transcription_backend == "api" and all(
             key == "transcription_backend" and value == "api"
             for key, value in self._unknown_fields.items()
-            if key.casefold().replace("-", "_") == "transcription_backend"
+            if key.strip().casefold().replace("-", "").replace("_", "") == "transcriptionbackend"
         )
 
     def _model_path(self) -> Path:
