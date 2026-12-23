@@ -285,21 +285,28 @@ class HotkeyManager:
                 # Single character key
                 parsed.add(kb.KeyCode.from_char(key_lower))
             else:
-                print(f"Warning: Unknown key '{key_name}'")
+                raise ValueError(f"Unknown shortcut key: {key_name}")
 
         return parsed
+
+    @staticmethod
+    def _character(key):
+        char = getattr(key, "char", None)
+        if char and len(char) == 1 and 1 <= ord(char) <= 26:
+            return chr(ord(char) + 96)
+        return char.lower() if char else None
 
     def _on_press(self, key) -> None:
         """Handle key press event."""
         kb = self._keyboard
         # Track character keys separately
-        if hasattr(key, "char") and key.char:
+        if char := self._character(key):
             if self.callback is None:
                 # In hold mode the layout can change between press and release
                 # (e.g. Shift+1). Only the presence of a chord matters.
                 self._char_down = True
                 return
-            self.current_chars.add(key.char.lower())
+            self.current_chars.add(char)
         else:
             self.current_keys.add(key)
 
@@ -311,11 +318,19 @@ class HotkeyManager:
         if key in (kb.Key.shift_l, kb.Key.shift_r):
             self.current_keys.add(kb.Key.shift)
 
+        if key in (kb.Key.cmd_l, kb.Key.cmd_r):
+            self.current_keys.add(kb.Key.cmd)
         if self.callback is None:
             return  # HoldShortcut only needs the current state.
 
-        # Check if hotkey combo is pressed (special keys + char keys)
-        special_keys_match = self.hotkey_combo.issubset(self.current_keys)
+        # Check if hotkey combo is pressed (special keys + char keys).
+        # Character keys are tracked in current_chars (not current_keys), so only
+        # the non-character members of the combo need to be in current_keys;
+        # char_keys_match below covers the letter keys. Without this, any hotkey
+        # containing a letter (e.g. super+h) silently never fires.
+        special_keys_match = all(
+            k in self.current_keys for k in self.hotkey_combo if not isinstance(k, kb.KeyCode)
+        )
         char_keys_match = self.hotkey_chars.issubset(self.current_chars)
 
         if special_keys_match and char_keys_match:
@@ -333,13 +348,16 @@ class HotkeyManager:
         """Handle key release event."""
         kb = self._keyboard
         # Clear character keys
-        if hasattr(key, "char") and key.char:
+        if char := self._character(key):
             if self.callback is None:
                 self._char_down = False
                 return
-            self.current_chars.discard(key.char.lower())
+            self.current_chars.discard(char)
         else:
             self.current_keys.discard(key)
+
+        if key in (kb.Key.cmd_l, kb.Key.cmd_r):
+            self.current_keys.discard(kb.Key.cmd)
 
         # Also remove generic versions
         if key in (kb.Key.alt_l, kb.Key.alt_r):
