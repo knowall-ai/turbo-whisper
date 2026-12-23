@@ -1,6 +1,7 @@
 """Review a clip without changing history or typing into another window."""
 
 import threading
+import uuid
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -14,10 +15,12 @@ from PyQt6.QtWidgets import (
 )
 
 from .polish import LocalPolisher, PolishResult
+from .writer import WriterBridge, WriterError
 
 
 class ClipReview(QDialog):
     corrected = pyqtSignal(object)
+    written = pyqtSignal(str)
 
     def __init__(self, config, text, parent=None):
         super().__init__(parent)
@@ -57,6 +60,18 @@ class ClipReview(QDialog):
         self.polish.clicked.connect(self._polish)
         self.polish.setVisible(bool(config.options.polish_model))
         self.actions.addWidget(self.polish)
+        self.bridge = WriterBridge()
+        self.writer_id = uuid.uuid4().hex
+        self.inserted = False
+        self.writing = False
+        self.writer = QPushButton("Insert in Writer")
+        self.writer.setAutoDefault(False)
+        self.writer.setToolTip("Use the caret in the active LibreOffice Writer document.")
+        self.writer.setVisible(config.options.writer_enabled is True)
+        self.writer.clicked.connect(self._write)
+        self.actions.addWidget(self.writer)
+        self.written.connect(self._written)
+        self.finished.connect(lambda: self.bridge.close())
         self.actions.addStretch()
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
@@ -72,6 +87,7 @@ class ClipReview(QDialog):
         self.status.setText("Draft copied.")
 
     def _busy(self, busy):
+        self.writer.setEnabled(not busy)
         self.polish.setEnabled(not busy)
         self.draft.setReadOnly(busy)
         self.copy.setEnabled(not busy)
@@ -104,3 +120,45 @@ class ClipReview(QDialog):
             cursor.insertText(result.text)
         self.status.setText(result.message)
         self._busy(False)
+
+    def reject(self):
+        if not self.writing:
+            super().reject()
+
+    def _write(self):
+        text = self.draft.toPlainText()
+        if not text.strip():
+            self.status.setText("Enter some text before inserting it.")
+            return
+        self._busy(True)
+        self.writing = True
+        self.status.setText("Checking the Writer document…")
+        first = not self.inserted
+
+        def run():
+            try:
+                if first:
+                    self.bridge.call("begin", id=self.writer_id)
+                self.bridge.call("replace", id=self.writer_id, text=text)
+            except WriterError as error:
+                message = str(error)
+            except Exception:
+                message = "Could not update Writer. Check the document before retrying."
+            else:
+                message = ""
+            self.written.emit(message)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _written(self, error):
+        self.writing = False
+        self._busy(False)
+        if error:
+            self.status.setText(error)
+            # Never rebind an uncertain write to a different document.
+            self.writer.setEnabled(False)
+            self.writer.hide()
+            return
+        self.inserted = True
+        self.writer.setText("Update Writer")
+        self.status.setText("Inserted. Updates apply only to this unchanged Writer range.")
