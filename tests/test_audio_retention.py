@@ -11,7 +11,7 @@ from turbo_whisper.config import Config
 def profile(tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "get_config_path", staticmethod(lambda: tmp_path / "config.json"))
     config = Config(history_max=1)
-    old = config.get_recordings_dir() / "old.wav"
+    old = config.get_recordings_dir() / Config.recording_filename()
     old.write_bytes(b"synthetic audio")
     config.add_to_history("first", old.name)
     return config, old

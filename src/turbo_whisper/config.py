@@ -149,6 +149,10 @@ class Config:
     history_max: int = 20
     store_recordings: bool = True  # Save audio files with transcriptions
 
+    @staticmethod
+    def recording_filename() -> str:
+        return datetime.now().strftime("%Y-%m-%d_%H%M%S_%f.wav")
+
     def get_recordings_dir(self) -> Path:
         """Get the directory for storing audio recordings."""
         recordings_dir = self.get_config_path().parent / "recordings"
