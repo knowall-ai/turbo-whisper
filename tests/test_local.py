@@ -47,6 +47,16 @@ def test_local_transcription_never_uses_http(monkeypatch, engine, asynchronous):
     http.assert_not_called()
 
 
+def test_preserve_decoded_spacing_without_inserting_spaces(engine):
+    _, model = engine
+    model.transcribe.side_effect = lambda *a, **kw: (
+        iter([SimpleNamespace(text="今日は"), SimpleNamespace(text="晴れです。")]),
+        None,
+    )
+    client = WhisperClient(Config(options=Options(transcription_backend="local", local_model=".")))
+    assert client.transcribe_sync(b"wav-data") == "今日は晴れです。"
+
+
 def test_model_load_failure_does_not_fall_back_and_can_retry(engine):
     factory, model = engine
     factory.side_effect = [RuntimeError("private details"), model]
