@@ -11,6 +11,8 @@ import uuid
 from concurrent.futures import Future
 from pathlib import Path
 
+from .writer_helper import remove_listener
+
 
 class WriterError(Exception):
     pass
@@ -23,6 +25,8 @@ class WriterBridge:
         self.profile = profile
         self.headless = headless
         self.process = None
+        self._listener = None
+        self._reaper = None
         self._lock = threading.Lock()
         self._responses = queue.Queue()
         self._closed = False
@@ -109,14 +113,13 @@ class WriterBridge:
                 self._responses.put({"error": "Writer connection closed; text retained for review"})
 
         threading.Thread(target=receive, daemon=True, name="writer-responses").start()
-        self._send(
-            {
-                "office": office,
-                "pipe": self.pipe_name,
-                "profile": self.profile,
-                "headless": self.headless,
-            }
-        )
+        self._listener = {
+            "office": office,
+            "pipe": self.pipe_name,
+            "profile": self.profile,
+            "headless": self.headless,
+        }
+        self._send(self._listener)
         if self._read().get("ready") is not True:
             raise WriterError("Writer helper did not confirm startup")
 
@@ -169,18 +172,35 @@ class WriterBridge:
         if self._closed:
             return
         self._closed = True
-        if self.process is not None and self.process.poll() is None:
+        if self.process is None:
+            return
+        if self.process.poll() is None:
             try:
                 self._send({"op": "close"})
             except WriterError:
                 pass
 
-            # Allow the helper to remove its acceptor without blocking Qt exit.
-            def reap():
-                try:
-                    self.process.wait(timeout=4)
-                except subprocess.TimeoutExpired:
-                    self.process.terminate()
-                    self.process.wait()
+        # Do not block Qt. Keep the bounded cleanup alive even during app exit.
+        self._reaper = threading.Thread(target=self._reap, daemon=False, name="writer-cleanup")
+        self._reaper.start()
 
-            threading.Thread(target=reap, daemon=True).start()
+    def _reap(self):
+        try:
+            if self.process.wait(timeout=4) == 0:
+                return  # The helper removed its own listener.
+        except subprocess.TimeoutExpired:
+            try:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait(timeout=1)
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # Still disconnect the pipe if the OS cannot reap the process.
+        if self._listener:
+            # A crash or forced termination can bypass the helper's finally.
+            try:
+                remove_listener(self._listener, env=self._environment())
+            except (OSError, subprocess.SubprocessError):
+                pass

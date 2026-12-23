@@ -76,3 +76,55 @@ def test_review_targets_only_the_original_writer_range(monkeypatch):
     assert review.draft.toPlainText() == "New text"
     review.reject()
     bridge.close.assert_called_once()
+
+
+def test_unresolved_writer_removes_only_the_requested_listener(monkeypatch):
+    import io
+    import json
+    import sys
+    from unittest.mock import Mock
+
+    from turbo_whisper import writer_helper
+
+    options = {"office": "office", "pipe": "test_only", "profile": "file:///test", "headless": True}
+    uno = Mock()
+    resolver = uno.getComponentContext().ServiceManager.createInstanceWithContext.return_value
+    resolver.resolve.side_effect = RuntimeError("unavailable")
+    monkeypatch.setitem(sys.modules, "uno", uno)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(options)))
+    monkeypatch.setattr(writer_helper.time, "sleep", lambda _: None)
+    launch, cleanup = Mock(), Mock()
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(subprocess, "run", cleanup)
+    writer_helper.serve()
+    opened = launch.call_args.args[0]
+    assert opened[-1].startswith("--accept=pipe,name=test_only;")
+    cleanup.assert_called_once()
+    assert cleanup.call_args.args[0] == [
+        *opened[:-1],
+        opened[-1].replace("--accept=", "--unaccept="),
+    ]
+
+
+@pytest.mark.parametrize("crashed", [False, True])
+def test_parent_cleans_up_after_stuck_or_dead_helper(monkeypatch, crashed):
+    from unittest.mock import Mock
+
+    from turbo_whisper.writer import WriterBridge
+
+    bridge = WriterBridge()
+    bridge._listener = {"office": "office", "pipe": bridge.pipe_name}
+    bridge.process = Mock()
+    bridge.process.poll.return_value = 1 if crashed else None
+    bridge.process.wait.side_effect = [1] if crashed else [subprocess.TimeoutExpired("uno", 4), -15]
+    cleanup = Mock()
+    monkeypatch.setattr(subprocess, "run", cleanup)
+    bridge.close()
+    bridge.close()
+    bridge._reaper.join(timeout=2)
+    assert not bridge._reaper.is_alive()
+    assert bridge.process.terminate.call_count == int(not crashed)
+    cleanup.assert_called_once()
+    assert cleanup.call_args.args[0][-1] == (
+        f"--unaccept=pipe,name={bridge.pipe_name};urp;StarOffice.ComponentContext"
+    )

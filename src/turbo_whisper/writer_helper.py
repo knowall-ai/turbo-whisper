@@ -176,10 +176,7 @@ class WriterRanges:
         return {}
 
 
-def serve():
-    import uno
-
-    options = json.loads(sys.stdin.readline())
+def listener_command(options):
     accept = "pipe,name=" + options["pipe"] + ";urp;StarOffice.ComponentContext"
     command = [options["office"]]
     if options.get("profile"):
@@ -187,27 +184,50 @@ def serve():
     command += ["--norestore", "--nodefault", "--nologo"]
     if options.get("headless"):
         command.append("--headless")
+    return command, accept
+
+
+def remove_listener(options, env=None):
+    """Disconnect this private pipe without closing documents or other listeners."""
+    command, accept = listener_command(options)
+    subprocess.run(
+        command + ["--unaccept=" + accept],
+        timeout=3,
+        check=True,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def serve():
+    import uno
+
+    options = json.loads(sys.stdin.readline())
+    command, accept = listener_command(options)
     subprocess.Popen(
         command + ["--accept=" + accept], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
-    context = uno.getComponentContext()
-    resolver = context.ServiceManager.createInstanceWithContext(
-        "com.sun.star.bridge.UnoUrlResolver", context
-    )
-    remote = None
-    for _ in range(100):
-        try:
-            remote = resolver.resolve("uno:" + accept)
-            break
-        except Exception:
-            time.sleep(0.05)
-    if remote is None:
-        print(json.dumps({"error": "Could not connect to Writer"}), flush=True)
-        return
-    desktop = remote.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", remote)
-    ranges = WriterRanges(desktop)
-    print(json.dumps({"ready": True}), flush=True)
     try:
+        context = uno.getComponentContext()
+        resolver = context.ServiceManager.createInstanceWithContext(
+            "com.sun.star.bridge.UnoUrlResolver", context
+        )
+        remote = None
+        for _ in range(100):
+            try:
+                remote = resolver.resolve("uno:" + accept)
+                break
+            except Exception:
+                time.sleep(0.05)
+        if remote is None:
+            print(json.dumps({"error": "Could not connect to Writer"}), flush=True)
+            return
+        desktop = remote.ServiceManager.createInstanceWithContext(
+            "com.sun.star.frame.Desktop", remote
+        )
+        ranges = WriterRanges(desktop)
+        print(json.dumps({"ready": True}), flush=True)
         for line in sys.stdin:
             try:
                 request = json.loads(line)
@@ -244,17 +264,7 @@ def serve():
                     flush=True,
                 )
     finally:
-        # Remove only our private acceptor, leaving all documents/office running.
-        try:
-            desktop.getComponents()
-            subprocess.run(
-                command + ["--unaccept=" + accept],
-                timeout=3,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
+        remove_listener(options)
 
 
 if __name__ == "__main__":
@@ -262,3 +272,4 @@ if __name__ == "__main__":
         serve()
     except Exception:
         print(json.dumps({"error": "LibreOffice Python UNO support is unavailable"}), flush=True)
+        sys.exit(1)

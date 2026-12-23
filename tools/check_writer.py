@@ -167,6 +167,28 @@ def check():
         assert all(session["previous"] is None for session in ranges.sessions.values())
         assert disposable.Text.String == ""
         checks.append("repeated-empty-sessions-release-range-chains")
+        # Kill a second helper without giving it a chance to run its finally.
+        # The parent must disconnect just this pipe and leave the first one usable.
+        crashed = WriterBridge(office="libreoffice", profile=profile, headless=not gui)
+        try:
+            crashed.call("open")
+            extra = desktop.getCurrentComponent()
+            assert list(Path("/tmp").glob("*" + crashed.pipe_name + "*"))
+            crashed.process.kill()
+            crashed.process.wait(timeout=3)
+        finally:
+            crashed.close()
+        crashed._reaper.join(timeout=8)
+        assert not list(Path("/tmp").glob("*" + crashed.pipe_name + "*"))
+        assert disposable.Text.String == ""
+        bridge.call("begin", id="after-crash")
+        bridge.call("replace", id="after-crash", text="Still connected.")
+        assert extra.Text.String == "Still connected."
+        extra.setModified(False)
+        extra.close(True)
+        disposable.CurrentController.Frame.activate()
+        desktop.setActiveFrame(disposable.CurrentController.Frame)
+        checks.append("crashed-helper-listener-cleanup")
         # Unaccept invalidates proxies on that connection. Observe through a
         # separate test-only acceptor to distinguish disconnect from document loss.
         observer_name = "tw_observer_" + uuid.uuid4().hex
