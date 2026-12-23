@@ -185,3 +185,21 @@ def test_managed_profile_needs_no_write_with_existing_marker(tmp_path, monkeypat
     assert Config.load().options.transcription_backend == "local"
     marker.unlink()
     assert Config.load().options.transcription_backend == "marker_error"
+
+
+@pytest.mark.parametrize("contents,expected", [(b"", "local"), (b"other", "marker_error")])
+def test_concurrent_first_start_validates_winning_marker(tmp_path, monkeypatch, contents, expected):
+    monkeypatch.setattr(Config, "get_config_path", lambda: tmp_path / "config.json")
+    marker = tmp_path / "offline-only"
+    (tmp_path / "options.json").write_text('{"transcription_backend":"local"}')
+    original = type(marker).open
+
+    def competing_create(path, mode="r", *args, **kwargs):
+        if path == marker and mode == "xb":
+            with original(path, "xb") as winner:
+                winner.write(contents)
+        return original(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(type(marker), "open", competing_create)
+    assert Config.load().options.transcription_backend == expected
+    assert marker.read_bytes() == contents

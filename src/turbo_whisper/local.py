@@ -8,6 +8,12 @@ from .api import WhisperAPIError
 from .config import Config
 
 
+def whisper_language(language: str) -> str | None:
+    """Map regional settings to the base language code accepted by faster-whisper."""
+    code = language.strip().lower().replace("_", "-").split("-")[0]
+    return None if code in ("", "auto") else code
+
+
 class LocalWhisperClient:
     def __init__(self, config: Config):
         self.config = config
@@ -26,12 +32,10 @@ class LocalWhisperClient:
             if cancelled is not None and cancelled.is_set():
                 return ""
             try:
-                language = self.config.language.strip()
-                if language.lower() == "auto":
-                    language = ""
+                language = whisper_language(self.config.language)
                 segments, info = self._model.transcribe(
                     io.BytesIO(audio_data),
-                    language=language or None,
+                    language=language,
                     beam_size=5,
                     vad_filter=True,
                 )
