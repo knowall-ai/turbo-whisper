@@ -943,7 +943,7 @@ class RecordingWindow(QWidget):
             label.setToolTip(text)  # Full text on hover
             layout.addWidget(label, stretch=1)
 
-            if self.config.options.polish_model:
+            if self.config.options.polish_model or self.config.options.writer_enabled is True:
                 review = QPushButton("Review")
                 review.setStyleSheet("color: #c4b5fd; background: transparent; padding: 2px;")
                 review.clicked.connect(lambda checked, t=text: self._review_clip(t))
