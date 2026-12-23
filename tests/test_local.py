@@ -93,7 +93,18 @@ def test_silence_returns_empty_text(engine):
     )
 
 
-@pytest.mark.parametrize("options", ['{"transcription_backend":"typo"}', "[", "null"])
+@pytest.mark.parametrize(
+    "options",
+    [
+        '{"transcription_backend":"typo"}',
+        '{"transcription-backend":"local","local_model":"./example"}',
+        '{"transcription-backend":"whisper_cpp"}',
+        '{"local_model":"./example"}',
+        '{"whisper_cpp_model":"model.bin"}',
+        "[",
+        "null",
+    ],
+)
 def test_invalid_backend_cannot_silently_upload_audio(tmp_path, monkeypatch, options):
     (tmp_path / "options.json").write_text(options)
     monkeypatch.setattr(Config, "get_config_path", lambda: tmp_path / "config.json")

@@ -26,6 +26,11 @@ Set `whisper_cpp_use_gpu` and `whisper_cpp_require_gpu` to true to require GPU i
 {"transcription_backend": "whisper_cpp", "whisper_cpp_model": "/path/to/ggml-base.en.bin"}
 ```
 
+Use the exact option names shown above. Unknown keys in `options.json` or
+local engine settings without an explicit `transcription_backend` stop
+transcription until corrected. Existing API profiles without local settings
+can still omit the backend.
+
 Click **Test** to transcribe the sample with the selected backend.
 Local errors never retry on the remote API. To deliberately resume remote
 transcription, verify the endpoint first and set `transcription_backend` to
