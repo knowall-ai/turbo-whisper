@@ -2,12 +2,15 @@
 
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import TypedDict
+
+_RECORDING_NAME = re.compile(r"[a-zA-Z0-9_-]+\.wav")
 
 
 def _default_hotkey() -> list[str]:
@@ -149,13 +152,7 @@ class Config:
 
     def get_recordings_dir(self) -> Path:
         """Get the directory for storing audio recordings."""
-        import sys
-
-        if sys.platform == "win32":
-            config_dir = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-        else:
-            config_dir = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-        recordings_dir = config_dir / "turbo-whisper" / "recordings"
+        recordings_dir = self.get_config_path().parent / "recordings"
         recordings_dir.mkdir(parents=True, exist_ok=True)
         return recordings_dir
 
@@ -182,17 +179,56 @@ class Config:
         removed.extend(entries[limit:])
         self.history = entries[:limit]
         try:
+            # Write the cleanup intent before committing the new history. On
+            # restart the saved history decides whether each WAV is still used.
+            for item in removed:
+                if isinstance(item, dict):
+                    self._queue_audio_cleanup(item.get("audio_file"))
             self.save()
-        except OSError:
+        except Exception:
             self.history = previous
             raise
 
-        for item in removed:
-            if isinstance(item, dict) and item.get("audio_file"):
-                try:
-                    (self.get_recordings_dir() / item["audio_file"]).unlink(missing_ok=True)
-                except OSError:
-                    pass  # The history update already succeeded.
+    def _queue_audio_cleanup(self, name):
+        if not isinstance(name, str) or not _RECORDING_NAME.fullmatch(name):
+            return
+        pending = self.get_config_path().with_name("pending-audio-cleanup")
+        pending.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if pending.is_symlink():
+            raise OSError("Invalid audio cleanup directory")
+        try:
+            with (pending / name).open("xb"):
+                pass
+        except FileExistsError:
+            pass
+
+    def _retry_audio_cleanup(self):
+        """Only remove marked WAVs that committed history no longer references."""
+        pending = self.get_config_path().with_name("pending-audio-cleanup")
+        if not isinstance(self.history, list):
+            return
+        try:
+            if pending.is_symlink() or not pending.is_dir():
+                return
+            markers = list(pending.iterdir())
+        except OSError:
+            return
+        kept = {
+            entry["audio_file"]
+            for entry in self.history
+            if isinstance(entry, dict) and isinstance(entry.get("audio_file"), str)
+        }
+        for marker in markers:
+            if not _RECORDING_NAME.fullmatch(marker.name):
+                continue
+            try:
+                if marker.is_symlink() or not marker.is_file() or marker.stat().st_size:
+                    continue
+                if marker.name not in kept:
+                    (self.get_recordings_dir() / marker.name).unlink(missing_ok=True)
+                marker.unlink()
+            except OSError:
+                continue  # Keep the marker for the next startup or successful save.
 
     @classmethod
     def get_config_path(cls) -> Path:
@@ -239,6 +275,7 @@ class Config:
 
             if "api_model" not in data:
                 config.api_model = config._saved_model()
+            config._retry_audio_cleanup()
             return config
 
         return cls(options=options)
@@ -291,6 +328,7 @@ class Config:
                 json.dump(data, output, indent=2)
                 output.write("\n")
             os.replace(temporary, config_path)
+            self._retry_audio_cleanup()
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)

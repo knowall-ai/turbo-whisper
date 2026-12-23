@@ -1566,19 +1566,23 @@ class TurboWhisper:
                     text, audio_file=audio_filename, keep_duplicates=self._overlap
                 )
             except OSError:
-                # A WAV outside the saved history would escape retention cleanup.
                 if audio_filename:
                     try:
                         (self.config.get_recordings_dir() / audio_filename).unlink(missing_ok=True)
                     except OSError:
-                        pass
-                self.window.unsaved_clips.insert(0, text)
-                self.window._refresh_history()
-                self.tray.showMessage(
-                    "Turbo Whisper",
-                    "Could not save. Copy the unsaved text from Recent Clips before quitting.",
-                    QSystemTrayIcon.MessageIcon.Warning,
-                )
+                        try:
+                            self.config._queue_audio_cleanup(audio_filename)
+                        except OSError:
+                            pass  # The recording directory and profile may both be unavailable.
+                if self.config.history_max > 0:
+                    self.window.unsaved_clips.insert(0, text)
+                    self.window._refresh_history()
+                    message = (
+                        "Could not save. Copy the unsaved text from Recent Clips before quitting."
+                    )
+                else:
+                    message = "History disabled. This clip was not saved."
+                self.tray.showMessage("Turbo Whisper", message, QSystemTrayIcon.MessageIcon.Warning)
                 if self._overlap:
                     return
             else:
@@ -1610,7 +1614,11 @@ class TurboWhisper:
                 else:
                     self.tray.showMessage(
                         "Turbo Whisper",
-                        "Could not enter text. Check Recent Clips.",
+                        (
+                            "Could not enter text. Check Recent Clips."
+                            if self.config.history_max > 0
+                            else "Could not enter text. History is disabled."
+                        ),
                         QSystemTrayIcon.MessageIcon.Warning,
                     )
             else:

@@ -442,10 +442,22 @@ class HoldTests(unittest.TestCase):
         app = self.make_app()
         app.config.history_max = 0
         app._overlap = True
-        app._deliver_text("Keep me", None)
-        self.assertEqual(app.window.unsaved_clips, ["Keep me"])
+        app._deliver_text("Private", None)
+        self.assertEqual(app.window.unsaved_clips, [])
         self.assertEqual(app.config.history, [])
-        self.assertIn("Could not save", app.tray.showMessage.call_args.args[1])
+        self.assertIn("History disabled", app.tray.showMessage.call_args.args[1])
+        app.typer.type_text.assert_not_called()
+
+    def test_single_failed_save_respects_disabled_history(self):
+        app = self.make_app()
+        app.config.history_max = 0
+        with patch.object(app.config, "save", side_effect=OSError("disk full")):
+            app._deliver_text("Private", None)
+        self.assertFalse(app.window.unsaved_clips)
+        self.assertFalse(app.config.history)
+        self.assertEqual(app.window.history_list.count(), 0)
+        app.typer.type_text.assert_called_once_with("Private")
+        self.assertNotIn("Private", str(app.tray.showMessage.call_args_list))
 
     def test_queue_limit_refuses_capture_before_microphone_start(self):
         app = self.make_app()

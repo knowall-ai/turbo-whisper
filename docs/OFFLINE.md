@@ -74,7 +74,9 @@ the API and offline engines. Up to 20 results can be pending. Results are
 processed in recording order. Once two recordings overlap, retrieve the
 whole batch from Recent Clips. Identical results stay separate. A batch cannot
 exceed `history_max`, so set it to at least 2 for overlapping recordings.
-If saving fails, copy any **Unsaved** entries before quitting. They are held
-only in memory. Automatic typing and clipboard changes resume
+If saving fails with history enabled, copy any **Unsaved** entries before
+quitting. They are held only in memory. A zero history limit disables both
+overlap and the unsaved list. Failed deletions of older WAV files are retried
+at startup and after successful saves. Automatic typing and clipboard changes resume
 with the first recording after the batch finishes. Wait for all results before
 quitting. Pending recordings are held in memory and discarded on quit.
