@@ -26,6 +26,12 @@ Set `whisper_cpp_use_gpu` and `whisper_cpp_require_gpu` to true to require GPU i
 {"transcription_backend": "whisper_cpp", "whisper_cpp_model": "/path/to/ggml-base.en.bin"}
 ```
 
+To verify a local whisper.cpp installation, set `TURBO_WHISPER_CPP_MODEL`
+to the absolute path of the tiny English GGML file. Optionally point
+`TURBO_WHISPER_CPP_BINARY` at the CLI. Run
+`python -m pytest -q tests/test_whisper_cpp.py -k installed_cli` in the
+development environment to transcribe the bundled sample through pipes.
+
 Use the exact option names shown above. Unknown keys in `options.json` or
 local engine settings without an explicit `transcription_backend` stop
 transcription until corrected. Existing API profiles without local settings
@@ -36,6 +42,8 @@ Local errors never retry on the remote API. Loading a local backend creates
 an empty `offline-only` file beside `options.json`. Keep that file with your
 profile. If the options disappear, transcription stops until you restore them
 or explicitly select the API. The marker contains no speech or credentials.
+For a managed read-only profile, create this empty file before locking the
+directory. Transcription stops if Turbo Whisper cannot establish this safeguard.
 
 To deliberately resume remote
 transcription, verify the endpoint first and set `transcription_backend` to

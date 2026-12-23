@@ -24,6 +24,11 @@ class WhisperClient:
 
     def _offline(self):
         backend = self.config.options.transcription_backend
+        if backend == "marker_error":
+            raise WhisperAPIError(
+                "Check the empty offline-only file beside options.json and profile permissions. "
+                "No audio sent."
+            )
         if backend == "whisper_cpp":
             from .whisper_cpp import WhisperCppClient
 
