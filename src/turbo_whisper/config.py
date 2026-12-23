@@ -35,7 +35,7 @@ class Config:
     # API settings
     api_url: str = "https://whisper.weeksfamily.me/v1/audio/transcriptions"
     api_key: str = ""
-    api_model: str = "whisper-1"
+    api_model: str = field(default="whisper-1", kw_only=True)
 
     # Hotkey settings (using pynput key names)
     # Default: F8 on Windows (Alt+Space conflicts with window menu)
@@ -163,9 +163,18 @@ class Config:
                             # New format: dict with text and timestamp
                             migrated.append(entry)
                     data["history"] = migrated
-                return cls(**data)
+                config = cls(**data)
             except (json.JSONDecodeError, TypeError) as e:
                 print(f"Warning: Could not load config: {e}")
+                return cls()
+
+            if "api_model" not in data:
+                try:
+                    model = config_path.with_name("model.txt").read_text(encoding="utf-8")
+                    config.api_model = model.strip() or cls.api_model
+                except (OSError, UnicodeError):
+                    pass
+            return config
 
         return cls()
 
@@ -174,5 +183,14 @@ class Config:
         config_path = self.get_config_path()
         config_path.parent.mkdir(parents=True, exist_ok=True)
 
+        # Older releases discard the entire config on unknown JSON fields.
+        # Keep their endpoint, credentials, history and privacy settings readable.
+        data = vars(self).copy()
+        model = data.pop("api_model")
+        model_path = config_path.with_name("model.txt")
+        if model == Config.api_model:
+            model_path.unlink(missing_ok=True)
+        else:
+            model_path.write_text(model, encoding="utf-8")
         with open(config_path, "w") as f:
-            json.dump(self.__dict__, f, indent=2)
+            json.dump(data, f, indent=2)

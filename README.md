@@ -213,6 +213,12 @@ Click **Test** to send a short synthetic recording of “Testing one, two, three
 using the values on screen. This makes a real transcription request, which a
 hosted provider may bill. It leaves the microphone, clipboard, and Recent Clips
 untouched. Click **Save Settings** to use those values for dictation.
+If you change the server hostname, port or protocol, clear or re-enter the API
+key before testing or saving. You can edit the key after clicking the eye icon.
+
+You can specify `api_model` in a hand-written config. On save, Turbo Whisper
+stores a custom model in `model.txt` alongside `config.json` so older releases
+can still read the other settings. Clearing the model restores `whisper-1`.
 
 **OpenAI API:**
 ```json

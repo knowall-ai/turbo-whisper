@@ -1,8 +1,11 @@
 """Exercise the settings panel without a display, microphone, or live API."""
 
+import json
 import os
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -70,7 +73,7 @@ class APISettingsTests(unittest.TestCase):
             post.return_value = httpx.Response(401)
             window.test_btn.click()
             self.assertIn("API key", self.wait_for_result())
-            window.api_url_input.setText("http://localhost:8100/transcribe")
+            window.api_url_input.setText(self.config.api_url + "?retry=1")
             self.assertEqual(window.test_result.text(), "")
             post.return_value = httpx.Response(200, json={"text": ""})
             window.test_btn.click()
@@ -99,8 +102,52 @@ class APISettingsTests(unittest.TestCase):
         self.window.test_btn.click()
         self.assertIn("URL", self.wait_for_result())
 
+    def test_key_cannot_follow_a_change_of_host_scheme_or_port(self):
+        window = self.window
+        url = self.config.api_url
+        with patch.object(httpx.Client, "post") as post, patch.object(Config, "save") as save:
+            for dest in (
+                "https://new.example/transcribe",
+                url.replace("https:", "http:"),
+                url.replace("/v1/", ":8080/v1/"),
+            ):
+                window.api_url_input.setText(dest)
+                window.test_btn.click()
+                self.assertIn("re-enter", self.wait_for_result())
+                window.save_btn.click()
+                self.assertEqual(self.config.api_url, url)
+            post.assert_not_called()
+            save.assert_not_called()
+            window.key_visible_btn.click()
+            window.api_key_input.clear()
+            post.return_value = httpx.Response(200, json={"text": "Test"})
+            window.test_btn.click()
+            self.assertIn("success", self.wait_for_result())
+            self.assertNotIn("Authorization", post.call_args.kwargs["headers"])
+
     def test_blank_model_uses_default(self):
         self.window.model_input.clear()
         with patch.object(Config, "save"):
             self.window.save_btn.click()
         self.assertEqual(self.config.api_model, "whisper-1")
+
+
+class ConfigTests(unittest.TestCase):
+    def test_custom_model_round_trip_keeps_legacy_config_readable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            with patch.object(Config, "get_config_path", return_value=path):
+                config = Config(
+                    api_url="https://test.example/transcribe",
+                    api_key="draft",
+                    api_model="custom",
+                    store_recordings=False,
+                    history=[{"text": "sample"}],
+                )
+                config.save()
+                self.assertNotIn("api_model", json.loads(path.read_text()))
+                self.assertEqual(Config.load(), config)
+                config.api_model = "whisper-1"
+                config.save()
+                self.assertEqual(Config.load(), config)
+                self.assertFalse(path.with_name("model.txt").exists())
