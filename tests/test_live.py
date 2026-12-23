@@ -183,17 +183,17 @@ def test_release_delivers_one_result_with_drained_final_samples():
 
 
 @pytest.mark.parametrize(
-    "language,phrases,expected",
+    "language,code,phrases,expected",
     [
-        ("ja", ["今日は", "晴れです。"], "今日は晴れです。"),
-        ("zh-CN", ["今天", "晴天。"], "今天晴天。"),
-        ("yue", ["你好", "世界"], "你好世界"),
-        ("th", ["สวัสดี", "ครับ"], "สวัสดีครับ"),
-        ("en", ["Hello", "again."], "Hello again."),
+        ("JA", "ja", ["今日は", "晴れです。"], "今日は晴れです。"),
+        ("zh-CN", "zh", ["今天", "晴天。"], "今天晴天。"),
+        ("yue_HK", "yue", ["你好", "世界"], "你好世界"),
+        ("th", "th", ["สวัสดี", "ครับ"], "สวัสดีครับ"),
+        ("en", "en", ["Hello", "again."], "Hello again."),
     ],
 )
 @pytest.mark.parametrize("configured", [True, False])
-def test_join_paused_phrases(language, phrases, expected, configured):
+def test_join_paused_phrases(language, code, phrases, expected, configured):
     from types import SimpleNamespace
 
     from turbo_whisper.api import WhisperClient
@@ -208,8 +208,7 @@ def test_join_paused_phrases(language, phrases, expected, configured):
     backend._load_model = Mock()
     backend._model = Mock()
     backend._model.transcribe.side_effect = [
-        ([SimpleNamespace(text=text)], SimpleNamespace(language=language.split("-")[0]))
-        for text in phrases
+        ([SimpleNamespace(text=text)], SimpleNamespace(language=code)) for text in phrases
     ]
     first = threading.Event()
     recording = LiveRecording(client, config)
@@ -219,9 +218,7 @@ def test_join_paused_phrases(language, phrases, expected, configured):
     recording.feed(pause)
     assert first.wait(2)
     assert recording.result(recording.worker._wav(speech + pause + speech)) == expected
-    assert backend._model.transcribe.call_args.kwargs["language"] == (
-        language if configured else None
-    )
+    assert backend._model.transcribe.call_args.kwargs["language"] == (code if configured else None)
 
 
 def test_cancel_discards_already_recognized_text():

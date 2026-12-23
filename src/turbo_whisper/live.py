@@ -7,6 +7,7 @@ import wave
 import numpy as np
 
 from .api import WhisperAPIError
+from .local import whisper_language
 
 
 class PhraseTranscriber:
@@ -36,7 +37,7 @@ class PhraseTranscriber:
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def _set_language(self, language):
-        base = language.strip().lower().replace("_", "-").split("-")[0]
+        base = whisper_language(language)
         self._separator = "" if base in ("ja", "zh", "yue", "th") else " "
 
     def start(self):
