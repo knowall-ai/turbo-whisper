@@ -234,3 +234,24 @@ def test_reject_failed_gpu_after_attempt(cpp):
     )
     with pytest.raises(WhisperAPIError, match="CPU fallback was rejected"):
         WhisperClient(config).transcribe_sync(wav())
+
+
+@pytest.mark.skipif(
+    not os.environ.get("TURBO_WHISPER_CPP_MODEL"),
+    reason="Requires native whisper-cli and a local tiny English GGML model",
+)
+def test_installed_cli_uses_pipes_without_creating_files(tmp_path, monkeypatch):
+    from importlib.resources import files
+
+    config = Config(
+        options=Options(
+            transcription_backend="whisper_cpp",
+            whisper_cpp_model=os.environ["TURBO_WHISPER_CPP_MODEL"],
+            whisper_cpp_binary=os.environ.get("TURBO_WHISPER_CPP_BINARY", "whisper-cli"),
+        )
+    )
+    sample = files("turbo_whisper").joinpath("test-phrase.wav").read_bytes()
+    monkeypatch.chdir(tmp_path)
+    text = WhisperClient(config).transcribe_sync(sample)
+    assert "test" in text.casefold()
+    assert not list(tmp_path.iterdir())

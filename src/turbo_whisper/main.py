@@ -1468,14 +1468,14 @@ class TurboWhisper:
 
         # Keep each recording with its own request. Only persist clips with text.
         store_recording = self.config.store_recordings and self.config.history_max > 0
-        recorded_at = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
+        recording_name = Config.recording_filename()
 
         def transcribe():
             text = live.result(audio_data) if live else self.client.transcribe_sync(audio_data)
             audio_filename = None
             if text and text.strip() and store_recording and audio_data:
                 try:
-                    path = self.config.get_recordings_dir() / f"{recorded_at}.wav"
+                    path = self.config.get_recordings_dir() / recording_name
                     # AudioRecorder.stop() already returns a complete WAV.
                     path.write_bytes(audio_data)
                     audio_filename = path.name

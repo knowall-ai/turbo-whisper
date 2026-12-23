@@ -155,3 +155,33 @@ def test_unusable_offline_marker_cannot_enable_api(tmp_path, monkeypatch):
     for backend in ["local", "api"]:
         (tmp_path / "options.json").write_text(json.dumps({"transcription_backend": backend}))
         assert not Config.load().uses_remote_api()
+
+
+def test_explicit_api_does_not_remove_unrelated_file(tmp_path, monkeypatch):
+    from turbo_whisper.api import WhisperAPIError
+
+    monkeypatch.setattr(Config, "get_config_path", lambda: tmp_path / "config.json")
+    marker = tmp_path / "offline-only"
+    marker.write_text("unrelated contents")
+    (tmp_path / "options.json").write_text('{"transcription_backend":"api"}')
+    with pytest.raises(WhisperAPIError, match="offline-only"):
+        WhisperClient(Config.load()).transcribe_sync(b"sample")
+    assert marker.read_text() == "unrelated contents"
+
+
+def test_managed_profile_needs_no_write_with_existing_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "get_config_path", lambda: tmp_path / "config.json")
+    marker = tmp_path / "offline-only"
+    marker.touch()
+    (tmp_path / "options.json").write_text('{"transcription_backend":"local"}')
+    original = type(marker).open
+
+    def read_only(path, *args, **kwargs):
+        if path == marker:
+            raise PermissionError("locked")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(marker), "open", read_only)
+    assert Config.load().options.transcription_backend == "local"
+    marker.unlink()
+    assert Config.load().options.transcription_backend == "marker_error"
