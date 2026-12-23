@@ -52,3 +52,10 @@ If an older fork stored a local `transcription_backend`
 in config.json, remove that legacy field too. Restart after editing.
 An older release may ignore offline settings and send audio to the saved endpoint.
 Review the saved endpoint before downgrading an offline-only installation.
+
+## Model lifetime
+
+After the first dictation, faster-whisper stays in memory until the app exits
+or the model settings change. Concurrent requests share a lock. Test uses
+a separate temporary client so a draft cannot change a running dictation.
+The whisper.cpp CLI still exits after each recording.

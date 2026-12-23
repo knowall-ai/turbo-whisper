@@ -1,6 +1,7 @@
 """Whisper API client - compatible with OpenAI API and faster-whisper-server."""
 
 import asyncio
+import threading
 
 import httpx
 
@@ -18,6 +19,8 @@ class WhisperClient:
 
     def __init__(self, config: Config):
         self.config = config
+        self._local_client = None
+        self._client_lock = threading.Lock()
 
     def _offline(self):
         backend = self.config.options.transcription_backend
@@ -33,7 +36,11 @@ class WhisperClient:
         if backend == "local":
             from .local import LocalWhisperClient
 
-            return LocalWhisperClient(self.config)
+            # Reuse Cameron's synchronized client across consecutive recordings.
+            with self._client_lock:
+                if self._local_client is None:
+                    self._local_client = LocalWhisperClient(self.config)
+                return self._local_client
         raise WhisperAPIError(
             "Check option names in options.json and transcription_backend in both settings files. "
             "No audio sent."
