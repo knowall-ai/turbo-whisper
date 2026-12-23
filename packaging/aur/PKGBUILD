@@ -16,7 +16,6 @@ depends=(
     'python-httpx'
     'python-pynput'
     'python-xlib'
-    'python-pyautogui'
     'python-evdev'
     'portaudio'
     'xdotool'

@@ -112,6 +112,10 @@ paru -S turbo-whisper
 
 ### From Source
 
+**Upgrading an existing Linux virtual environment?** Follow the
+[one-time Xlib repair steps](docs/INSTALLATION.adoc#linux-xlib-upgrade)
+to keep X11 shortcuts working after the dependency change.
+
 <details>
 <summary>Ubuntu/Debian</summary>
 

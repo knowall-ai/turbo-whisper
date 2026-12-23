@@ -1,4 +1,4 @@
-"""Auto-type functionality - cross-platform using PyAutoGUI and evdev."""
+"""Auto-type functionality - cross-platform keyboard and clipboard support."""
 
 import os
 import platform
@@ -254,19 +254,59 @@ class Typer:
                 return self._type_evdev(text)
             except Exception:
                 return False
-        if is_wayland():
+        if is_wayland() or not os.getenv("DISPLAY"):
             return False
 
-        # Fallback to PyAutoGUI
+        return self._type_x11(text)
+
+    def _type_x11(self, text: str) -> bool:
+        """Use XTEST directly so terminals that ignore XSendEvent still receive text."""
+        import time
+        from contextlib import closing
+
         try:
-            import pyautogui
+            from Xlib import XK, X
+            from Xlib.display import Display
+            from Xlib.ext.xtest import fake_input
 
-            pyautogui.write(text, interval=0.01)
+            with closing(Display()) as display:
+                if not display.has_extension("XTEST"):
+                    return False
+                # Resolve the full clip first. Leave unsupported layouts and
+                # characters to the clipboard without typing a partial prefix.
+                shift = display.keysym_to_keycode(XK.XK_Shift_L)
+                keys = []
+                for char in text:
+                    if not char.isprintable():
+                        return False
+                    symbol = ord(char) if ord(char) <= 255 else 0x01000000 | ord(char)
+                    mapping = next(iter(display.keysym_to_keycodes(symbol)), None)
+                    if mapping is None or mapping[1] > 1 or (mapping[1] and not shift):
+                        return False
+                    keys.append(mapping)
+                mask = display.screen().root.query_pointer().mask
+                # XkbGroupForCoreState uses bits 13–14. Our mappings cover
+                # only the first layout, so defer other groups to the clipboard.
+                if mask & (3 << 13):
+                    return False
+                if mask & (
+                    X.ShiftMask | X.LockMask | X.ControlMask | X.Mod1Mask | X.Mod4Mask | X.Mod5Mask
+                ):
+                    return False
+                for code, shifted in keys:
+                    if shifted:
+                        fake_input(display, X.KeyPress, shift)
+                    try:
+                        fake_input(display, X.KeyPress, code)
+                        fake_input(display, X.KeyRelease, code)
+                    finally:
+                        if shifted:
+                            fake_input(display, X.KeyRelease, shift)
+                    display.sync()
+                    time.sleep(0.01)
             return True
-        except Exception as e:
-            print(f"PyAutoGUI fallback failed: {e}")
-
-        return False
+        except Exception:
+            return False
 
     def _type_evdev(self, text: str) -> bool:
         """Type text using evdev UInput (works on Wayland)."""
