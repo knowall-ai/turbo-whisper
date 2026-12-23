@@ -11,6 +11,7 @@ from importlib.resources import files
 from pathlib import Path
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 from PyQt6.QtWidgets import QApplication
 
@@ -27,12 +28,18 @@ class SpeechStream:
             assert wav.getparams()[:3] == (1, 2, 16000)
             self.pcm = io.BytesIO(wav.readframes(wav.getnframes()))
         self.finished = threading.Event()
+        self.speech_started = None
 
     def read(self, frames, *, exception_on_overflow):
         time.sleep(frames / 16000)
         data = self.pcm.read(frames * 2)
         if not data:
             self.finished.set()
+        elif self.speech_started is None:
+            # First block above the orb's -50 dBFS floor, at the recorder input.
+            samples = np.frombuffer(data, dtype="<i2").astype(np.float32)
+            if np.sqrt(np.mean(samples * samples)) / 32768 > 10 ** (-50 / 20):
+                self.speech_started = time.perf_counter()
         return data.ljust(frames * 2, b"\0")
 
     def get_read_available(self):
