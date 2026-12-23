@@ -23,7 +23,9 @@ def local_endpoint(value):
     # Do not trust DNS or environment proxy settings with dictated text.
     host = "[::1]" if parsed.hostname == "::1" else "127.0.0.1"
     port = parsed.port
-    return urlunsplit(("http", host + (f":{port}" if port else ""), parsed.path, "", ""))
+    return urlunsplit(
+        ("http", host + (f":{port}" if port is not None else ""), parsed.path, "", "")
+    )
 
 
 @dataclass
@@ -33,6 +35,11 @@ class PolishResult:
     message: str
     incomplete_tail: str = ""
     proposed_text: str = ""
+
+
+def _numbers(text):
+    # Tokenizing words loses signs, decimal separators, ratios, times and units.
+    return re.findall(r"(?:[-+−–]\s*)?(?:[.,]\d+|\d+)(?:[.,:/–-]\d+)*(?:\s*[%‰′″'\"])?", text)
 
 
 def _content(text):
@@ -116,7 +123,8 @@ class LocalPolisher:
                 text, "review", "Configure a local model or review this long result"
             )
         try:
-            last = re.split(r"(?<=[.!?])\s+|\n+", text)[-1]
+            body = text.rstrip()
+            last = re.split(r"(?<=[.!?])\s+|\n+", body)[-1]
             incomplete = self._request(
                 "Classify ONLY whether the final sentence in English dictation is an unfinished "
                 "sentence or fragment. Never rewrite or merge it with earlier sentences. A "
@@ -134,8 +142,8 @@ class LocalPolisher:
                 "incomplete",
                 "boolean",
             )
-            tail = last if incomplete else ""
-            prefix = text[: -len(last)].rstrip() if incomplete else text
+            tail = text[len(body) - len(last) :] if incomplete else ""
+            prefix = text[: len(text) - len(tail)].rstrip() if incomplete else text
             corrected = (
                 self._request(
                     "Copy-edit English dictation, correcting only grammar, capitalization and "
@@ -155,6 +163,7 @@ class LocalPolisher:
             proposed = " ".join(part for part in (corrected, tail) if part)
             if prefix and (
                 not corrected
+                or _numbers(prefix) != _numbers(corrected)
                 or _content(prefix) != _content(corrected)
                 or prefix.count("?") != corrected.count("?")
             ):
@@ -165,7 +174,7 @@ class LocalPolisher:
                     tail,
                     proposed,
                 )
-            if corrected and not corrected.endswith((".", "!", "?", '"', "”")):
+            if corrected and corrected[-1].isalnum():
                 corrected += "."
             result = " ".join(part for part in (corrected, tail) if part)
             return PolishResult(
