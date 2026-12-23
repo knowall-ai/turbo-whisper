@@ -26,3 +26,30 @@ def test_timeout_and_legacy_settings(tmp_path, limit, expected):
         assert timeout.read == timeout.write == expected
         assert timeout.connect == min(5, expected)
         assert timeout.pool == min(10, expected)
+
+
+def test_unknown_fields_survive_a_private_atomic_save(tmp_path):
+    path = tmp_path / "config.json"
+    old = {"api_key":"saved", "future_option":{"enabled":True}}
+    path.write_text(json.dumps(old))
+    with patch.object(Config, "get_config_path", return_value=path):
+        config = Config.load()
+        assert config.api_key=="saved"
+        with patch("os.replace",side_effect=OSError("disk full")),pytest.raises(OSError):
+            config.save()
+        assert json.loads(path.read_text()) == old
+        assert list(tmp_path.iterdir()) == [path]
+        config.save()
+        assert json.loads(path.read_text())["future_option"]==old["future_option"]
+        if __import__("os").name == "posix":
+            assert path.stat().st_mode & 0o077 == 0
+
+
+def test_local_profile_never_sends_dictation_to_remote(tmp_path):
+    from turbo_whisper.api import WhisperAPIError
+    path = tmp_path / "config.json"
+    path.write_text('{"transcription_backend":"whisper_cpp"}')
+    with patch.object(Config, "get_config_path", return_value=path), patch("httpx.Client") as post:
+        with pytest.raises(WhisperAPIError,match="No audio sent"):
+            WhisperClient(Config.load()).transcribe_sync(b"sample")
+        post.assert_not_called()

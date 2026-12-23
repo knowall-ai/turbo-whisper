@@ -2,6 +2,7 @@
 
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from hashlib import sha256
@@ -193,7 +194,9 @@ class Config:
                             # New format: dict with text and timestamp
                             migrated.append(entry)
                     data["history"] = migrated
-                config = cls(**data, options=options)
+                known = {item.name for item in fields(cls)} - {"options"}
+                config = cls(**{k: v for k, v in data.items() if k in known}, options=options)
+                config._unknown_fields = {k: v for k, v in data.items() if k not in known}
             except (json.JSONDecodeError, TypeError) as e:
                 print(f"Warning: Could not load config: {e}")
                 return cls(options=options)
@@ -203,6 +206,10 @@ class Config:
             return config
 
         return cls(options=options)
+
+    def uses_remote_api(self) -> bool:
+        # Never route a profile from a local-only fork to the default API.
+        return getattr(self, "_unknown_fields", {}).get("transcription_backend", "api") == "api"
 
     def _model_path(self) -> Path:
         # A previous version can change the URL independently. Scope the model
@@ -223,13 +230,23 @@ class Config:
 
         # Older releases discard the entire config on unknown JSON fields.
         # Keep their endpoint, credentials, history and privacy settings readable.
-        data = vars(self).copy()
-        data.pop("options")
+        data = {
+            **getattr(self, "_unknown_fields", {}),
+            **{item.name: getattr(self, item.name) for item in fields(self) if item.name != "options"},
+        }
         model = data.pop("api_model")
         if model != self._saved_model():
             if model == Config.api_model:
                 self._model_path().unlink(missing_ok=True)
             else:
                 self._model_path().write_text(model, encoding="utf-8")
-        with open(config_path, "w") as f:
-            json.dump(data, f, indent=2)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile("w", dir=config_path.parent, delete=False) as output:
+                temporary = Path(output.name)
+                json.dump(data, output, indent=2)
+                output.write("\n")
+            os.replace(temporary, config_path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)

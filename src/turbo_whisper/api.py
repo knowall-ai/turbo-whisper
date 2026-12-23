@@ -38,6 +38,8 @@ class WhisperClient:
         Returns:
             Transcribed text
         """
+        if not self.config.uses_remote_api():
+            raise WhisperAPIError("Local backend unavailable. No audio sent.")
         headers = {}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -77,6 +79,8 @@ class WhisperClient:
 
     def transcribe_sync(self, audio_data: bytes) -> str:
         """Synchronous version of transcribe."""
+        if not self.config.uses_remote_api():
+            raise WhisperAPIError("Local backend unavailable. No audio sent.")
         headers = {}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
