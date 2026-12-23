@@ -55,6 +55,14 @@ The whisper.cpp CLI still exits after each recording.
 
 Set `"live_transcription": true` together with `"transcription_backend": "local"`
 in options.json and restart. After about 600 ms of quiet, faster-whisper can
-start transcribing the preceding phrase. The app enters one combined transcript
-after release. Esc discards the recording, including phrases already recognized.
-This mode requires the in-process model and never sends partial audio to an API.
+start transcribing the preceding phrase. In hold mode, release the key to
+enter one combined transcript or press Esc while holding to discard it.
+In Start / stop mode, use the shortcut again to finish or select **Cancel
+Recording** from the tray to discard the clip. Both cancellation methods
+discard previously recognized phrases. Live mode never sends audio to an API.
+
+A native call may finish in the background after cancellation. A new recording
+can load a replacement model. If two cancelled calls are still running, wait
+for one to finish before recording again. Before downgrading to a build without
+live mode, remove the `live_transcription` key and keep the explicit local
+backend in `options.json`.
