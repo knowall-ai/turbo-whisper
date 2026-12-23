@@ -1241,9 +1241,19 @@ class TurboWhisper:
             picker = self.window.shortcut_combo
             picker.setCurrentIndex(picker.findData("+".join(combo)))
         if not key:
-            self.hotkey_manager = create_hotkey_manager(combo, self.signals.toggle_recording.emit)
-            if self.hotkey_manager:
-                self.hotkey_manager.start()
+            try:
+                self.hotkey_manager = create_hotkey_manager(
+                    combo, self.signals.toggle_recording.emit, x11_grab=self.config.options.x11_grab
+                )
+                if self.hotkey_manager:
+                    self.hotkey_manager.start()
+            except (ValueError, ImportError, OSError):
+                self.hotkey_manager = None
+            if self.hotkey_manager is None:
+                self.tray.showMessage(
+                    "Turbo Whisper", "Shortcut unavailable. Choose another or use the tray.",
+                    QSystemTrayIcon.MessageIcon.Warning,
+                )
             if combo != self.config.hotkey:
                 self.config.hotkey = combo
                 self.config.save()

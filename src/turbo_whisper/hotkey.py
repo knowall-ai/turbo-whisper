@@ -1,6 +1,7 @@
 """Global hotkey handling with platform-specific backends."""
 
 import os
+import select
 import sys
 import threading
 import time
@@ -387,13 +388,152 @@ class HotkeyManager:
             self.listener = None
 
 
+class X11GrabHotkeyManager:
+    """Consume an X11 shortcut without leaking its key into the focused app."""
+
+    def __init__(self, hotkey_combo, callback, on_deactivate=None):
+        from Xlib import X, XK, error
+        from Xlib.display import Display
+
+        self.callback = callback
+        self.on_deactivate = on_deactivate
+        self.hotkey_combo = [k.lower() for k in hotkey_combo]
+        self._running = False
+        self._active = False
+        self._thread = None
+        self._disp = Display()  # Probe before factory selection, not in a doomed worker.
+        root = self._disp.screen().root
+        try:
+            mod, self._keycode = self._resolve(self._disp)
+            if not self._keycode:
+                raise ValueError("X11 shortcut needs exactly one non-modifier key")
+            self._masks = []
+            # Discover actual lock modifiers. Mod5 may instead be AltGr.
+            lock_codes = {self._disp.keysym_to_keycode(XK.string_to_keysym(k))
+                          for k in ("Num_Lock", "Scroll_Lock", "Caps_Lock")} - {0}
+            variants = {mod}
+            for index, keycodes in enumerate(self._disp.get_modifier_mapping()):
+                if lock_codes.intersection(keycodes):
+                    variants |= {mask | (1 << index) for mask in variants}
+            for variant in variants:
+                catcher = error.CatchError(error.BadAccess)
+                root.grab_key(
+                    self._keycode, variant, False, X.GrabModeAsync, X.GrabModeAsync, onerror=catcher
+                )
+                self._disp.sync()
+                if not catcher.get_error():
+                    self._masks.append(variant)
+            if len(self._masks) != len(variants):
+                raise RuntimeError("The shortcut is already in use")
+        except Exception:
+            self._disp.close()
+            self._disp = None
+            raise
+
+    def _resolve(self, disp):
+        from Xlib import XK, X
+
+        modifiers = {
+            "super": X.Mod4Mask,
+            "cmd": X.Mod4Mask,
+            "ctrl": X.ControlMask,
+            "alt": X.Mod1Mask,
+            "shift": X.ShiftMask,
+        }
+        mod = 0
+        keys = []
+        for key in self.hotkey_combo:
+            if key.endswith(("_l", "_r")):
+                raise ValueError("A sided shortcut requires the native listener")
+            generic = key
+            if generic in modifiers:
+                mod |= modifiers[generic]
+            else:
+                keys.append(key)
+        if len(keys) != 1 or (not mod and len(keys[0]) == 1):
+            return None, None
+        special = {
+            "space": "space",
+            "enter": "Return",
+            "tab": "Tab",
+            "esc": "Escape",
+            "backspace": "BackSpace",
+        }
+        name = special.get(keys[0], keys[0].upper() if keys[0].startswith("f") and keys[0][1:].isdigit() else keys[0])
+        return mod, disp.keysym_to_keycode(XK.string_to_keysym(name))
+
+    def _run(self):
+        from Xlib import X
+
+        pending = None
+        try:
+            while self._running:
+                if pending is None and not self._disp.pending_events():
+                    if not select.select([self._disp.fileno()], [], [], 0.15)[0]:
+                        continue
+                event = pending if pending is not None else self._disp.next_event()
+                pending = None
+                if event.type not in (X.KeyPress, X.KeyRelease):
+                    continue
+                if event.detail != self._keycode:
+                    continue
+                if event.type == X.KeyPress and not self._active:
+                    self._active = True
+                    self.callback()
+                elif event.type == X.KeyRelease:
+                    # X11 auto-repeat can emit release/press pairs at the same timestamp.
+                    if not self._disp.pending_events():
+                        select.select([self._disp.fileno()], [], [], 0.01)
+                    if self._disp.pending_events():
+                        following = self._disp.next_event()
+                        if (
+                            following.type == X.KeyPress
+                            and following.detail == event.detail
+                            and following.time == event.time
+                        ):
+                            continue
+                        pending = following
+                    if self._active:
+                        self._active = False
+                        if self.on_deactivate:
+                            self.on_deactivate()
+        finally:
+            self._close()
+
+    def _close(self):
+        if self._disp is not None:
+            try:
+                root = self._disp.screen().root
+                for mask in self._masks:
+                    root.ungrab_key(self._keycode, mask)
+                self._disp.sync()
+            finally:
+                self._disp.close()
+                self._disp = None
+
+    def start(self):
+        if not self._running:
+            self._running = True
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+
+    def stop(self):
+        self._running = False
+        if self._thread:
+            self._thread.join(timeout=1)
+            self._thread = None
+        else:
+            self._close()
+
+
 def create_hotkey_manager(
-    hotkey_combo: list[str], callback: Callable[[], None]
-) -> HotkeyManager | PortalHotkeyManager | None:
+    hotkey_combo: list[str], callback: Callable[[], None], *, x11_grab: bool = False
+) -> HotkeyManager | PortalHotkeyManager | X11GrabHotkeyManager | None:
     """
     Create appropriate hotkey manager for the current platform.
 
     Returns:
+        X11GrabHotkeyManager for opt-in X11 shortcut grabs
         HotkeyManager for X11/Windows/macOS
         PortalHotkeyManager for Wayland
         None if no backend is available
@@ -411,4 +551,15 @@ def create_hotkey_manager(
             print(f"Portal hotkeys unavailable: {e}")
             return None
     else:
+        # On X11, prefer a server-side XGrabKey so the hotkey's letter is
+        # swallowed (not typed into the focused window). Fall back to the
+        # pynput passive listener if xlib is unavailable.
+        if (x11_grab is True and sys.platform.startswith("linux") and os.getenv("DISPLAY")
+                and not os.getenv("WAYLAND_DISPLAY") and os.getenv("XDG_SESSION_TYPE") != "wayland"):
+            try:
+                mgr = X11GrabHotkeyManager(hotkey_combo, callback)
+                print("Using X11 XGrabKey for global hotkey (key is swallowed)")
+                return mgr
+            except Exception as e:
+                print(f"X11 grab unavailable ({e}); falling back to pynput listener")
         return HotkeyManager(hotkey_combo, callback)
