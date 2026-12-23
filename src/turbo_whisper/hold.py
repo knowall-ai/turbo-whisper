@@ -12,6 +12,43 @@ HOLD_KEYS = {"alt_gr": "AltGr (Right Alt)", "ctrl_r": "Right Ctrl", "space": "Sp
 HOLD_SECONDS = 0.5
 
 
+def _key_groups(hotkey_combo, ecodes):
+    """Match every configured key, allowing either side for generic modifiers."""
+    groups = []
+    names = {"super": "META", "cmd": "META", "ctrl": "CTRL", "alt": "ALT", "shift": "SHIFT"}
+    special = {
+        "space": "SPACE",
+        "enter": "ENTER",
+        "tab": "TAB",
+        "esc": "ESC",
+        "backspace": "BACKSPACE",
+    }
+    for raw in hotkey_combo:
+        key = raw.lower()
+        generic = key.removesuffix("_l").removesuffix("_r")
+        if generic in names:
+            sides = (
+                ["LEFT", "RIGHT"]
+                if key == generic
+                else ["RIGHT" if key.endswith("_r") else "LEFT"]
+            )
+            groups.append(
+                {getattr(ecodes, "KEY_" + side + names[generic]) for side in sides}
+            )
+        else:
+            name = special.get(key, key.upper())
+            if not (
+                (len(key) == 1 and key.isascii() and key.isalnum())
+                or key in special
+                or key in {f"f{i}" for i in range(1, 13)}
+            ):
+                raise ValueError(f"Unsupported evdev key: {raw}")
+            groups.append({getattr(ecodes, "KEY_" + name)})
+    if not groups:
+        raise ValueError("A shortcut cannot be empty")
+    return groups
+
+
 class HoldShortcut(QObject):
     """Report one start and one release for a deliberate, unmodified hold."""
 
@@ -26,6 +63,7 @@ class HoldShortcut(QObject):
         self.timer.setInterval(25)
         self.timer.timeout.connect(self._poll)
         self.key = ""
+        self._groups = []
         self.devices = {}
         self._reset()
 
@@ -47,6 +85,7 @@ class HoldShortcut(QObject):
             self.cancelled.emit()
         self._reset()
         self.key = ""
+        self._groups = []
 
     def configure(self, key: str) -> bool:
         self.stop()
@@ -80,11 +119,12 @@ class HoldShortcut(QObject):
         except ImportError:
             return
         self._next_scan = time.monotonic() + 3
-        self._code = {
-            "alt_gr": ecodes.KEY_RIGHTALT,
-            "ctrl_r": ecodes.KEY_RIGHTCTRL,
-            "space": ecodes.KEY_SPACE,
-        }[self.key]
+        if not self._groups:
+            self._code = {
+                "alt_gr": ecodes.KEY_RIGHTALT,
+                "ctrl_r": ecodes.KEY_RIGHTCTRL,
+                "space": ecodes.KEY_SPACE,
+            }[self.key]
         self._escape = ecodes.KEY_ESC
         try:
             paths = set(list_devices())
@@ -101,7 +141,8 @@ class HoldShortcut(QObject):
                 device.close()
                 continue
             if (
-                self._code in keys
+                (all(group.intersection(keys) for group in self._groups)
+                 if self._groups else self._code in keys)
                 and ecodes.KEY_SPACE in keys
                 and device.name not in ("turbo-whisper-keyboard", "ydotoold virtual device")
             ):
@@ -125,7 +166,11 @@ class HoldShortcut(QObject):
                     self._seen.discard(path)
                     self._update(False, False, True, now)
                     return
-            self._update(self._code in keys, len(keys) > 1, self._escape in keys, now)
+            if self._groups:
+                down = all(group & keys for group in self._groups)
+                self._update(down, bool(keys.difference(*self._groups)), False, now)
+            else:
+                self._update(self._code in keys, len(keys) > 1, self._escape in keys, now)
         else:
             self._update(*self.hotkey_manager.hold_state(self.key), now)
 
@@ -154,3 +199,28 @@ class HoldShortcut(QObject):
                 elif now - self._since >= HOLD_SECONDS:
                     self._active = True
                     self.started.emit()
+
+class EvdevHotkeyManager(HoldShortcut):
+    """Non-exclusive Wayland toggles using the same snapshots as single-key holds."""
+
+    def __init__(self, combo, callback):
+        from evdev import ecodes
+        super().__init__()
+        self._groups = _key_groups(combo, ecodes)
+        self._seen = set()
+        self._find_keyboards()
+        if not self.devices:
+            raise OSError("No readable keyboard for this shortcut")
+        self.started.connect(callback)
+
+    def start(self):
+        self._blocked = True
+        self.timer.start()
+
+    def _update(self, down, chord, cancel, now):
+        if not down:
+            self._blocked = False
+        elif not self._blocked:
+            self._blocked = True
+            if not chord and not cancel:
+                self.started.emit()

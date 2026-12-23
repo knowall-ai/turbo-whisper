@@ -39,7 +39,7 @@ from PyQt6.QtWidgets import (
 from . import __version__
 from .api import WhisperAPIError, WhisperClient
 from .config import Config
-from .hold import HOLD_KEYS, HoldShortcut
+from .hold import HOLD_KEYS, EvdevHotkeyManager, HoldShortcut
 from .hotkey import create_hotkey_manager
 from .icons import (
     get_check_icon,
@@ -1241,10 +1241,17 @@ class TurboWhisper:
             picker = self.window.shortcut_combo
             picker.setCurrentIndex(picker.findData("+".join(combo)))
         if not key:
+            if (self.config.options.wayland_evdev is True
+                    and sys.platform.startswith("linux") and os.getenv("XDG_SESSION_TYPE") == "wayland"):
+                try:
+                    self.hotkey_manager = EvdevHotkeyManager(combo, self.signals.toggle_recording.emit)
+                except (ImportError, OSError, ValueError):
+                    pass  # Try the regular toggle backend without changing device permissions.
             try:
-                self.hotkey_manager = create_hotkey_manager(
-                    combo, self.signals.toggle_recording.emit, x11_grab=self.config.options.x11_grab
-                )
+                if self.hotkey_manager is None:
+                    self.hotkey_manager = create_hotkey_manager(
+                        combo, self.signals.toggle_recording.emit, x11_grab=self.config.options.x11_grab
+                    )
                 if self.hotkey_manager:
                     self.hotkey_manager.start()
             except (ValueError, ImportError, OSError):
