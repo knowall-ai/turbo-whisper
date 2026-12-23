@@ -22,11 +22,11 @@ def session(infer=None):
     inputs, phrases, completed, errors = [], [], [], []
     delivered = threading.Event()
 
-    def transcribe(audio):
+    def transcribe(audio, **kwargs):
         inputs.append(unpack(audio))
         return infer(audio) if infer else f"Phrase {len(inputs)}."
 
-    client = Mock(transcribe_live_sync=transcribe)
+    client = Mock(transcribe_sync=transcribe)
     worker = PhraseTranscriber(
         client,
         16000,
@@ -164,12 +164,13 @@ def test_release_delivers_one_result_with_drained_final_samples():
     sent = []
     ready = threading.Event()
 
-    def transcribe(data):
+    def transcribe(data, **kwargs):
         sent.append(unpack(data))
         ready.set()
         return str(len(sent))
 
-    client = Mock(transcribe_live_sync=transcribe)
+    client = Mock(transcribe_sync=transcribe)
+    client.live_backend.return_value = client
     recording = LiveRecording(client, Config())
     first, pause, tail = pcm(5000, 0.3), pcm(0, 0.65), pcm(3000, 0.2)
     recording.feed(first)
@@ -179,3 +180,105 @@ def test_release_delivers_one_result_with_drained_final_samples():
     wav = recording.worker._wav(first + pause + tail)
     assert recording.result(wav) == "1 2"
     assert b"".join(sent) == first + pause + tail
+
+
+@pytest.mark.parametrize(
+    "language,phrases,expected",
+    [
+        ("ja", ["今日は", "晴れです。"], "今日は晴れです。"),
+        ("zh-CN", ["今天", "晴天。"], "今天晴天。"),
+        ("en", ["Hello", "again."], "Hello again."),
+    ],
+)
+def test_join_paused_phrases_in_the_configured_language(language, phrases, expected):
+    from turbo_whisper.config import Config
+    from turbo_whisper.live import LiveRecording
+
+    client = Mock()
+    first = threading.Event()
+    client.live_backend.return_value.transcribe_sync.side_effect = phrases
+    recording = LiveRecording(client, Config(language=language))
+    recording.worker.on_phrase = lambda text: first.set()
+    speech, pause = pcm(5000, 0.3), pcm(0, 0.65)
+    recording.feed(speech)
+    recording.feed(pause)
+    assert first.wait(2)
+    assert recording.result(recording.worker._wav(speech + pause + speech)) == expected
+
+
+def test_cancel_discards_already_recognized_text():
+    worker, _, _, completed, errors, ready = session()
+    worker.feed(pcm(5000, 0.3))
+    worker.feed(pcm(0, 0.65))
+    assert ready.wait(2)
+    worker.cancel()
+    join(worker)
+    assert not worker._text and not worker._pending
+    assert completed == errors == []
+
+
+def test_failed_model_stops_buffering():
+    worker, _, _, _, errors, _ = session(lambda audio: 1 / 0)
+    worker.feed(pcm(5000, 0.3))
+    worker.feed(pcm(0, 0.65))
+    join(worker)
+    worker.feed(pcm(5000, 1))
+    assert errors and not worker._pending
+
+
+@pytest.mark.parametrize("stage", ["prepare", "transcribe"])
+def test_cancelled_native_work_cannot_block_next_clip(monkeypatch, stage):
+    from turbo_whisper.api import WhisperAPIError, WhisperClient
+    from turbo_whisper.config import Config, Options
+    from turbo_whisper.live import LiveRecording
+
+    config = Config(options=Options(transcription_backend="local"))
+    client = WhisperClient(config)
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked(*args, **kwargs):
+        entered.set()
+        release.wait(5)
+        return "cancelled"
+
+    def backend(*args):
+        model = Mock()
+        model.transcribe_sync.return_value = "fresh"
+        return model
+
+    factory = Mock(side_effect=backend)
+    monkeypatch.setattr("turbo_whisper.local.LocalWhisperClient", factory)
+    speech, pause = pcm(5000, 0.3), pcm(0, 0.65)
+    workers = []
+    try:
+        for i in range(2):
+            entered.clear()
+            clip = LiveRecording(client, config)
+            workers.append(clip.worker)
+            model = client._local_client
+            if stage == "prepare":
+                model.prepare.side_effect = blocked
+            else:
+                model.transcribe_sync.side_effect = blocked
+            clip.feed(speech)
+            clip.feed(pause)
+            assert entered.wait(1)
+            clip.cancel()
+            if i == 0:
+                fresh = LiveRecording(client, config)
+                fresh.feed(speech)
+                fresh.worker.finish()
+                join(fresh.worker)
+                assert fresh.text == "fresh" and not release.is_set()
+        with pytest.raises(WhisperAPIError, match="still cancelling"):
+            LiveRecording(client, config)
+        assert factory.call_count == 2
+    finally:
+        release.set()
+        for worker in workers:
+            join(worker)
+            assert not worker._text
+    retry = LiveRecording(client, config)
+    retry.cancel()
+    join(retry.worker)
+    client._local_client.prepare.assert_not_called()
