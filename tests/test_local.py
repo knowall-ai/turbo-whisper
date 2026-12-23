@@ -92,3 +92,28 @@ def test_invalid_backend_cannot_silently_upload_audio(tmp_path, monkeypatch, opt
     with pytest.raises(WhisperAPIError, match="No audio sent"):
         WhisperClient(Config.load()).transcribe_sync(b"wav")
     http.assert_not_called()
+
+
+def test_model_is_cached_and_reloads_when_settings_change(engine):
+    from dataclasses import replace
+
+    factory, _ = engine
+    config = Config(options=Options(transcription_backend="local", local_model="."))
+    client = WhisperClient(config)
+    for _ in range(2):
+        assert client.transcribe_sync(b"wav") == "Hello, world."
+    factory.assert_called_once()
+    config.options = replace(config.options, local_compute_type="float32")
+    client.transcribe_sync(b"wav")
+    assert factory.call_count == 2
+
+
+def test_concurrent_requests_share_one_model(engine):
+    from concurrent.futures import ThreadPoolExecutor
+
+    factory, _ = engine
+    config = Config(options=Options(transcription_backend="local", local_model="."))
+    client = WhisperClient(config)
+    with ThreadPoolExecutor(4) as executor:
+        assert list(executor.map(client.transcribe_sync, [b"wav"] * 4)) == ["Hello, world."] * 4
+    factory.assert_called_once()

@@ -27,3 +27,10 @@ Click **Test** to transcribe the sample with the selected backend.
 Local errors never retry on the remote API. Removing options.json or reverting
 to a release without these features restores API mode. Review the saved endpoint
 before downgrading an offline-only installation.
+
+## Model lifetime
+
+After the first dictation, faster-whisper stays in memory until the app exits
+or the model settings change. Concurrent requests share a lock. Test uses
+a separate temporary client so a draft cannot change a running dictation.
+The whisper.cpp CLI still exits after each recording.
