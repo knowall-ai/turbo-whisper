@@ -154,6 +154,10 @@ Turbo Whisper uses **PyAutoGUI** for Windows/macOS and **evdev** for Linux:
 * **Linux**: evdev (python-evdev) - creates a virtual keyboard via `/dev/uinput`, works on both X11 and Wayland
 * **Fallback**: PyAutoGUI on X11, then clipboard if all else fails
 
+Before simulating keystrokes, Turbo Whisper replaces line breaks and tabs with spaces.
+This keeps a transcript from submitting or queuing a terminal prompt with Enter or Tab.
+History and clipboard copies retain the original text, including when typing fails.
+
 ==== Linux evdev Setup
 
 evdev requires access to `/dev/uinput`. Set up permissions:

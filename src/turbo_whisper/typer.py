@@ -162,10 +162,13 @@ class Typer:
         if not text:
             return False
 
-        if self.system == "Windows" or self.system == "Darwin":
-            return self._type_pyautogui(text)
-        else:
-            return self._type_linux(text)
+        # Enter can submit a terminal prompt and Tab can queue it. Preserve
+        # the original transcript if typing falls back to the clipboard.
+        keys = " ".join(text.splitlines()).replace("\t", " ")
+        type_keys = (
+            self._type_pyautogui if self.system in ("Windows", "Darwin") else self._type_linux
+        )
+        return type_keys(keys) or self.copy_to_clipboard(text)
 
     def _type_pyautogui(self, text: str) -> bool:
         """Type text using PyAutoGUI (Windows/macOS)."""
@@ -180,7 +183,7 @@ class Typer:
             return True
         except Exception as e:
             print(f"PyAutoGUI typing error: {e}")
-            return self.copy_to_clipboard(text)
+            return False
 
     def _type_linux(self, text: str) -> bool:
         """Type text on Linux using evdev UInput."""
@@ -203,11 +206,6 @@ class Typer:
             return True
         except Exception as e:
             print(f"PyAutoGUI fallback failed: {e}")
-
-        # Last resort: clipboard
-        if self.copy_to_clipboard(text):
-            print("Text copied to clipboard - press Ctrl+V to paste")
-            return True
 
         return False
 

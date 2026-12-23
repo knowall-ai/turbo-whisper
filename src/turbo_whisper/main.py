@@ -6,6 +6,11 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
+from datetime import datetime
+from importlib.resources import files
+
+import httpx
 
 # Platform-specific imports for single-instance locking
 if sys.platform == "win32":
@@ -56,7 +61,7 @@ class SignalBridge(QObject):
 
     toggle_recording = pyqtSignal()
     update_waveform = pyqtSignal(float, list)
-    transcription_complete = pyqtSignal(str)
+    transcription_complete = pyqtSignal(str, object)
     transcription_error = pyqtSignal(str)
     show_status = pyqtSignal(str)
 
@@ -100,6 +105,7 @@ class RecordingWindow(QWidget):
 
     # Signal emitted when ESC is pressed to cancel
     cancel_requested = pyqtSignal()
+    api_test_finished = pyqtSignal(bool, str)
 
     def __init__(self, config: Config):
         super().__init__()
@@ -300,6 +306,7 @@ class RecordingWindow(QWidget):
         key_label = QLabel("API Key")
         key_row = QHBoxLayout()
         self._actual_api_key = self.config.api_key
+        self._key_origin = self._api_origin()
         self.api_key_input = QLineEdit()
         self._key_visible = False
         self._update_api_key_display()
@@ -364,6 +371,42 @@ class RecordingWindow(QWidget):
         key_row.addWidget(self.key_copy_btn)
         settings_layout.addWidget(key_label)
         settings_layout.addLayout(key_row)
+
+        model_header = QHBoxLayout()
+        model_header.addWidget(QLabel("Model"))
+        self.test_result = QLabel()
+        self.test_result.setTextFormat(Qt.TextFormat.PlainText)
+        model_header.addWidget(self.test_result, 1, Qt.AlignmentFlag.AlignRight)
+        settings_layout.addLayout(model_header)
+
+        model_row = QHBoxLayout()
+        self.model_input = QLineEdit(self.config.api_model)
+        self.model_input.setPlaceholderText("whisper-1")
+        model_row.addWidget(self.model_input)
+        self.test_btn = QPushButton("Test")
+        self.test_btn.setToolTip(
+            "Send a short synthetic speech sample using these settings. "
+            "Does not record your microphone or save changes."
+        )
+        self.test_btn.setStyleSheet("""
+            QPushButton {
+                color: #a3e635;
+                background-color: rgba(132, 204, 22, 0.1);
+                border: 1px solid rgba(132, 204, 22, 0.4);
+                border-radius: 4px;
+                padding: 6px 16px;
+                font-size: 11px;
+                font-weight: bold;
+            }
+            QPushButton:hover { background-color: rgba(132, 204, 22, 0.2); }
+            QPushButton:disabled { color: #aaa; }
+        """)
+        self.test_btn.clicked.connect(self._test_api)
+        self.api_test_finished.connect(self._show_api_test_result)
+        for field in (self.api_url_input, self.api_key_input, self.model_input):
+            field.textChanged.connect(self._clear_api_test)
+        model_row.addWidget(self.test_btn)
+        settings_layout.addLayout(model_row)
 
         # Microphone selection
         mic_label = QLabel("Microphone")
@@ -431,7 +474,7 @@ class RecordingWindow(QWidget):
         settings_layout.addWidget(history_label)
 
         self.history_list = QListWidget()
-        self.history_list.setMinimumHeight(200)
+        self.history_list.setMinimumHeight(140)
         self.history_list.setMaximumHeight(320)  # ~10 items at 32px each
         self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.history_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -615,7 +658,10 @@ class RecordingWindow(QWidget):
     def _on_api_key_changed(self, text: str) -> None:
         """Handle API key text changes."""
         if self._key_visible:
-            # If visible, update the actual key
+            # A whitespace-only edit must not authorize the same credential
+            # for a different server.
+            if self._actual_api_key.strip() != text.strip():
+                self._key_origin = self._api_origin()
             self._actual_api_key = text
 
     def _toggle_key_visibility(self) -> None:
@@ -737,10 +783,74 @@ class RecordingWindow(QWidget):
                     self.mic_combo.setCurrentIndex(i)
                     break
 
+    def _api_origin(self) -> tuple[str, str, int | None] | None:
+        try:
+            url = httpx.URL(self.api_url_input.text().strip())
+        except httpx.InvalidURL:
+            return None
+        if url.scheme not in ("http", "https") or not url.host:
+            return None
+        return url.scheme, url.host, url.port
+
+    def _apply_api_settings(self, config: Config) -> bool:
+        origin = self._api_origin()
+        if not origin or (self._actual_api_key and origin != self._key_origin):
+            self.test_result.setStyleSheet("color: #fca5a5;")
+            self.test_result.setText(
+                "Enter a full HTTP or HTTPS API URL"
+                if not origin
+                else "Server changed. Clear or re-enter the API key."
+            )
+            return False
+        config.api_url = self.api_url_input.text().strip()
+        config.api_key = self._actual_api_key.strip()
+        config.api_model = self.model_input.text().strip() or Config.api_model
+        return True
+
+    def _clear_api_test(self) -> None:
+        self._test_current = False
+        self.test_result.clear()
+
+    def _test_api(self) -> None:
+        """Test the draft settings independently of recording and auto-typing."""
+        config = replace(self.config, language="en")
+        if not self._apply_api_settings(config):
+            return
+        self._test_current = True
+        self.test_btn.setEnabled(False)
+        self.test_btn.setText("Testing…")
+        self.test_result.setStyleSheet("color: #ccc;")
+        self.test_result.setText("Transcribing sample…")
+
+        def run_test():
+            try:
+                # Synthesized with Flite (slt voice): "Testing one, two, three."
+                sample = files("turbo_whisper").joinpath("test-phrase.wav").read_bytes()
+                text = WhisperClient(config).transcribe_sync(sample)
+                if not text:
+                    raise WhisperAPIError("The server returned an empty transcript")
+            except WhisperAPIError as e:
+                self.api_test_finished.emit(False, str(e))
+            except Exception:
+                self.api_test_finished.emit(False, "Could not run the transcription test")
+            else:
+                self.api_test_finished.emit(True, "Sample transcribed successfully")
+
+        threading.Thread(target=run_test, daemon=True).start()
+
+    def _show_api_test_result(self, success: bool, message: str) -> None:
+        self.test_btn.setEnabled(True)
+        self.test_btn.setText("Test")
+        # Ignore a reply for settings that were edited while the request was in flight.
+        if self._test_current:
+            color = "#a3e635" if success else "#fca5a5"
+            self.test_result.setStyleSheet(f"color: {color};")
+            self.test_result.setText(message)
+
     def _save_settings(self) -> None:
         """Save settings to config."""
-        self.config.api_url = self.api_url_input.text()
-        self.config.api_key = self._actual_api_key  # Use the actual stored key
+        if not self._apply_api_settings(self.config):
+            return
         # Save selected microphone
         self.config.input_device_index = self.mic_combo.currentData()
         self.config.input_device_name = self.mic_combo.currentText()
@@ -797,8 +907,6 @@ class RecordingWindow(QWidget):
             time_str = ""
             if timestamp:
                 try:
-                    from datetime import datetime
-
                     dt = datetime.fromisoformat(timestamp)
                     time_str = dt.strftime("%b %d %H:%M") + " "  # "Dec 30 14:35"
                 except ValueError:
@@ -1060,16 +1168,6 @@ class TurboWhisper:
         self.tray.setIcon(get_tray_icon(64, recording=recording))
         self.window.update_icon(recording=recording)
 
-    def _save_wav(self, path, audio_data: bytes) -> None:
-        """Save audio data as a WAV file."""
-        import wave
-
-        with wave.open(str(path), "wb") as wf:
-            wf.setnchannels(self.config.channels)
-            wf.setsampwidth(2)  # 16-bit audio = 2 bytes
-            wf.setframerate(self.config.sample_rate)
-            wf.writeframes(audio_data)
-
     def _show_window(self) -> None:
         """Show the window without starting recording (doesn't steal focus)."""
         self.window.waveform.set_recording(False)
@@ -1172,30 +1270,27 @@ class TurboWhisper:
         # Stop recording and get audio
         audio_data = self.recorder.stop()
 
-        # Save audio to file if configured
-        audio_filename = None
-        if self.config.store_recordings and audio_data:
-            from datetime import datetime
+        # Keep each recording with its own request. Only persist clips with text.
+        store_recording = self.config.store_recordings
+        recorded_at = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
 
-            timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-            audio_filename = f"{timestamp}.wav"
-            audio_path = self.config.get_recordings_dir() / audio_filename
-            try:
-                self._save_wav(audio_path, audio_data)
-            except Exception as e:
-                print(f"Warning: Could not save audio: {e}")
-                audio_filename = None
-
-        # Store for use in transcription callback
-        self._pending_audio_filename = audio_filename
-
-        # Transcribe in background thread
         def transcribe():
             try:
                 text = self.client.transcribe_sync(audio_data)
-                self.signals.transcription_complete.emit(text)
             except WhisperAPIError as e:
                 self.signals.transcription_error.emit(str(e))
+                return
+
+            audio_filename = None
+            if text and store_recording and audio_data:
+                try:
+                    path = self.config.get_recordings_dir() / f"{recorded_at}.wav"
+                    # AudioRecorder.stop() already returns a complete WAV.
+                    path.write_bytes(audio_data)
+                    audio_filename = path.name
+                except OSError as e:
+                    print(f"Warning: Could not save audio: {e}")
+            self.signals.transcription_complete.emit(text, audio_filename)
 
         threading.Thread(target=transcribe, daemon=True).start()
 
@@ -1254,13 +1349,9 @@ class TurboWhisper:
             time.sleep(0.1)
         return False
 
-    def _on_transcription_complete(self, text: str) -> None:
+    def _on_transcription_complete(self, text: str, audio_filename: str | None) -> None:
         """Handle completed transcription."""
         self.window.hide()
-
-        # Get the audio filename that was saved during _stop_recording
-        audio_filename = getattr(self, "_pending_audio_filename", None)
-        self._pending_audio_filename = None
 
         if text:
             # Save to history (with audio file if available)
@@ -1301,14 +1392,6 @@ class TurboWhisper:
                     2000,
                 )
         else:
-            # Transcription failed - delete saved audio if any
-            if audio_filename:
-                audio_path = self.config.get_recordings_dir() / audio_filename
-                if audio_path.exists():
-                    try:
-                        audio_path.unlink()
-                    except OSError:
-                        pass
             self.tray.showMessage(
                 "Turbo Whisper",
                 "No speech detected",

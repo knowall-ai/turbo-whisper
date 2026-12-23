@@ -36,7 +36,7 @@ class WhisperClient:
         }
 
         data = {
-            "model": "whisper-1",  # Ignored by faster-whisper-server but required by OpenAI
+            "model": self.config.api_model,
             "language": self.config.language,
             "response_format": "json",
             "prompt": "Use proper punctuation: commas, periods, question marks.",
@@ -75,16 +75,19 @@ class WhisperClient:
         }
 
         data = {
-            "model": "whisper-1",
+            "model": self.config.api_model,
             "language": self.config.language,
             "response_format": "json",
             "prompt": "Use proper punctuation: commas, periods, question marks.",
         }
 
         try:
-            with httpx.Client(timeout=30.0) as client:
+            url = httpx.URL(self.config.api_url)
+            if url.scheme not in ("http", "https") or not url.host:
+                raise WhisperAPIError("Enter a full HTTP or HTTPS API URL")
+            with httpx.Client(timeout=httpx.Timeout(30.0, connect=5.0)) as client:
                 response = client.post(
-                    self.config.api_url,
+                    url,
                     headers=headers,
                     files=files,
                     data=data,
@@ -101,12 +104,25 @@ class WhisperClient:
                 elif response.status_code != 200:
                     raise WhisperAPIError(f"API error ({response.status_code})")
 
-                result = response.json()
-                return result.get("text", "").strip()
+                try:
+                    result = response.json()
+                except ValueError:
+                    raise WhisperAPIError("Expected JSON - check the API URL") from None
+                if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+                    raise WhisperAPIError("Missing transcription text - check the API URL")
+                return result["text"].strip()
 
+        except httpx.InvalidURL:
+            raise WhisperAPIError("Invalid API URL") from None
+        except httpx.ConnectTimeout:
+            raise WhisperAPIError("Connection timed out - check the host and port") from None
         except httpx.TimeoutException:
             raise WhisperAPIError("Request timed out - server may be busy")
         except httpx.ConnectError:
             raise WhisperAPIError("Could not connect - check internet/API URL")
-        except httpx.RequestError as e:
-            raise WhisperAPIError(f"Connection error: {e}")
+        except httpx.RemoteProtocolError:
+            raise WhisperAPIError("Server disconnected - check the model and server logs") from None
+        except (httpx.LocalProtocolError, UnicodeEncodeError):
+            raise WhisperAPIError("Invalid request - check the URL and API key") from None
+        except httpx.RequestError:
+            raise WhisperAPIError("Connection failed - check the server") from None

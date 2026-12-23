@@ -207,6 +207,19 @@ Create `~/.config/turbo-whisper/config.json` (Linux/macOS) or `%APPDATA%\turbo-w
 
 ### API Endpoints
 
+Open Settings and enter the transcription URL, API key (if required), and model.
+Click **Test** to send a short synthetic recording of “Testing one, two, three”
+using the values on screen. This makes a real transcription request, which a
+hosted provider may bill. It leaves the microphone, clipboard, and Recent Clips
+untouched. Click **Save Settings** to use those values for dictation.
+If you change the server hostname, port or protocol, clear or re-enter the API
+key before testing or saving. You can edit the key after clicking the eye icon.
+
+Choose a model in Settings. Clearing the field restores `whisper-1`. Turbo
+Whisper stores custom models in separate `model-*.txt` files, one per URL.
+Keep the model out of `config.json` because older versions discard the whole
+configuration when they encounter an unknown field.
+
 **OpenAI API:**
 ```json
 {
@@ -222,6 +235,8 @@ Create `~/.config/turbo-whisper/config.json` (Linux/macOS) or `%APPDATA%\turbo-w
   "api_key": ""
 }
 ```
+
+For this example, enter `Systran/faster-whisper-base` in the Model field.
 
 ## Usage
 
@@ -239,6 +254,21 @@ turbo-whisper
 2. Speak your text
 3. Press **Ctrl+Shift+Space** again to stop and transcribe
 4. Text is automatically typed into the focused window (wherever your cursor is)
+
+With recording storage enabled, only clips with a nonempty transcript are saved.
+Wait for transcription to finish before quitting. Closing the app during a
+request discards the in-progress recording.
+
+### Dictate a prompt in Codex CLI
+
+Focus the Codex prompt in your terminal, press the recording shortcut, speak,
+and press the shortcut again. Keep the terminal focused while Turbo Whisper
+transcribes. Auto-typing replaces line breaks and tabs with spaces in all
+applications so a transcript cannot press Enter or Tab. History and clipboard
+copies retain the original formatting. Review the prompt before pressing Enter.
+If auto-typing is unavailable, paste using your terminal's paste shortcut.
+For a Codex-only setup, set `"claude_integration": false` in the configuration
+file to skip Claude Code readiness checks.
 
 ### Keyboard Shortcuts
 
