@@ -65,7 +65,15 @@ class Options:
             return cls(transcription_backend="invalid")
         if not isinstance(values, dict):
             return cls(transcription_backend="invalid")
-        return cls(**{f.name: values[f.name] for f in fields(cls) if f.name in values})
+        # A misspelled backend must never turn an offline profile into an upload.
+        known = {item.name for item in fields(cls)}
+        missing_backend = "transcription_backend" not in values and any(
+            key.startswith(("local_", "whisper_cpp_")) for key in values
+        )
+        if values.keys() - known or missing_backend:
+            values = {key: value for key, value in values.items() if key in known}
+            values["transcription_backend"] = "invalid"
+        return cls(**values)
 
 
 @dataclass
@@ -226,9 +234,10 @@ class Config:
 
     def uses_remote_api(self) -> bool:
         # Never route a profile from a local-only fork to the default API.
-        return (
-            self.options.transcription_backend == "api"
-            and self._unknown_fields.get("transcription_backend", "api") == "api"
+        return self.options.transcription_backend == "api" and all(
+            key == "transcription_backend" and value == "api"
+            for key, value in self._unknown_fields.items()
+            if key.casefold().replace("-", "_") == "transcription_backend"
         )
 
     def _model_path(self) -> Path:

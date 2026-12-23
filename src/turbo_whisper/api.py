@@ -30,7 +30,8 @@ class WhisperClient:
 
             return LocalWhisperClient(self.config)
         raise WhisperAPIError(
-            "Check transcription_backend in options.json and config.json. No audio sent."
+            "Check option names in options.json and transcription_backend in both settings files. "
+            "No audio sent."
         )
 
     def _timeout(self) -> httpx.Timeout:
