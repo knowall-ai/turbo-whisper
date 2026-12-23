@@ -87,15 +87,15 @@ class WhisperCppClient:
                 str(audio_path),
                 "-l",
                 self.config.language.strip() or "auto",
-                "-dev",
-                str(device),
                 "-oj",
                 "-of",
                 str(output_path),
                 "-nt",
                 "-sns",
             ]
-            if not self.config.options.whisper_cpp_use_gpu:
+            if self.config.options.whisper_cpp_use_gpu:
+                command.extend(["-dev", str(device)])
+            else:
                 command.append("-ng")
             try:
                 result = subprocess.run(
@@ -116,8 +116,9 @@ class WhisperCppClient:
                 ) from exc
             # The CLI may silently fall back to CPU even when GPU was requested.
             # Require actual backend initialization, not a compile-time VULKAN=1 flag.
-            if self.config.options.whisper_cpp_require_gpu and not re.search(
-                r"whisper_backend_init_gpu:\s+using\s+\S+\s+backend", result.stderr
+            if self.config.options.whisper_cpp_require_gpu and (
+                not re.search(r"whisper_backend_init_gpu:\s+using\s+\S+\s+backend", result.stderr)
+                or re.search(r"failed to initialize .*backend", result.stderr, re.IGNORECASE)
             ):
                 raise WhisperAPIError(
                     "whisper.cpp did not confirm GPU initialization. Check your runtime and "
@@ -135,7 +136,7 @@ class WhisperCppClient:
                     for segment in segments
                 ):
                     raise ValueError("Invalid segments")
-                return " ".join(segment["text"].strip() for segment in segments).strip()
+                return "".join(segment["text"] for segment in segments).strip()
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 raise WhisperAPIError(
                     "whisper.cpp returned an unreadable transcription result"
