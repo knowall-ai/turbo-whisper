@@ -57,12 +57,14 @@ from .icons import (
 from .recorder import AudioRecorder
 from .typer import Typer
 from .waveform import DictationOrb, WaveformWidget
+from .window import WindowDetector
 
 
 class SignalBridge(QObject):
     """Bridge for thread-safe Qt signals."""
 
     toggle_recording = pyqtSignal()
+    focused_window_detected = pyqtSignal(str, int)
     transcription_complete = pyqtSignal(str, object)
     transcription_error = pyqtSignal(str)
     show_status = pyqtSignal(str)
@@ -1109,6 +1111,9 @@ class TurboWhisper:
                            paste_mode=self.config.copy_to_clipboard and self.config.options.x11_paste_mode,
                            paste_hotkey=self.config.options.x11_paste_hotkey)
         self.signals = SignalBridge()
+        self.window_detector = WindowDetector()
+        self._recording_token = 0
+        self.signals.focused_window_detected.connect(self._on_focused_window_detected)
 
         # UI
         self.window = RecordingWindow(self.config)
@@ -1191,6 +1196,8 @@ class TurboWhisper:
     def _update_icons(self, recording: bool) -> None:
         """Update all icons based on recording state."""
         self.tray.setIcon(get_tray_icon(64, recording=recording))
+        if not recording and self.config.options.show_focused_window is True:
+            self.tray.setToolTip("Turbo Whisper — " + self._shortcut_hint())
         self.window.update_icon(recording=recording)
 
     def _show_window(self) -> None:
@@ -1299,6 +1306,29 @@ class TurboWhisper:
         self.cancel_action.setVisible(True)
         self._update_icons(recording=True)
         self.orb.listen(self.window.waveform.sensitivity)
+
+        if self.config.options.show_focused_window is True:
+            self._recording_token += 1
+            threading.Thread(
+                target=self._detect_focused_window,
+                args=(self._recording_token,),
+                daemon=True,
+            ).start()
+
+    def _detect_focused_window(self, token: int) -> None:
+        """Background worker: detect and report focused window name."""
+        try:
+            name = self.window_detector.get_focused_window_name()
+        except Exception as e:
+            print(f"Window detection failed: {e}")
+            return
+        if name:
+            self.signals.focused_window_detected.emit(name, token)
+
+    def _on_focused_window_detected(self, name: str, token: int) -> None:
+        """Show which app will receive dictation if still recording current session."""
+        if self.is_recording and token == self._recording_token:
+            self.tray.setToolTip(f"Turbo Whisper — Recording started in {name}")
 
     def _cancel_recording(self) -> None:
         """Cancel recording without transcribing."""

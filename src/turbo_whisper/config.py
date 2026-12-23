@@ -34,6 +34,7 @@ class Options:
     """Optional settings read from options.json, independent of legacy config saves."""
 
     transcription_timeout: float = 30.0
+    show_focused_window: bool = False
     x11_paste_mode: bool = False
     x11_paste_hotkey: list[str] = field(default_factory=lambda: ["ctrl", "v"])
 
