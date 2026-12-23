@@ -40,6 +40,15 @@ class WhisperClient:
             "Check transcription_backend in options.json and config.json. No audio sent."
         )
 
+    def prepare_live(self):
+        if self.config.options.transcription_backend != "local":
+            raise WhisperAPIError("Live transcription requires faster-whisper. No audio sent.")
+        self._offline().prepare()
+
+    def transcribe_live_sync(self, audio_data: bytes) -> str:
+        self.prepare_live()
+        return self._offline().transcribe_sync(audio_data)
+
     def _timeout(self) -> httpx.Timeout:
         """Build the request timeout.
 

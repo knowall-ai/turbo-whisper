@@ -34,3 +34,11 @@ After the first dictation, faster-whisper stays in memory until the app exits
 or the model settings change. Concurrent requests share a lock. Test uses
 a separate temporary client so a draft cannot change a running dictation.
 The whisper.cpp CLI still exits after each recording.
+
+## Transcribe during pauses
+
+Set `"live_transcription": true` together with `"transcription_backend": "local"`
+in options.json and restart. After about 600 ms of quiet, faster-whisper can
+start transcribing the preceding phrase. The app enters one combined transcript
+after release. Esc discards the recording, including phrases already recognized.
+This mode requires the in-process model and never sends partial audio to an API.
