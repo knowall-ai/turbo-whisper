@@ -1333,14 +1333,25 @@ class TurboWhisper:
         levels.clear()
         self._live = None
         self.recorder.frame_callback = None
-        try:
-            if self.config.options.live_transcription is True:
+        if self.config.options.live_transcription is True:
+            try:
                 if self.config.options.transcription_backend != "local":
-                    raise ValueError("Live transcription requires the local faster-whisper backend")
+                    raise WhisperAPIError(
+                        "Live transcription requires the local faster-whisper backend. "
+                        "Check transcription_backend in options.json."
+                    )
                 self._live = LiveRecording(self.client, self.config)
-                self.recorder.frame_callback = self._live.feed
+            except (WhisperAPIError, RuntimeError) as error:
+                self._held_recording = False
+                self.tray.showMessage(
+                    "Turbo Whisper", str(error), QSystemTrayIcon.MessageIcon.Warning
+                )
+                return
+            self.recorder.frame_callback = self._live.feed
+        try:
             self.recorder.start(level_callback=levels.append)
         except (OSError, ValueError, RuntimeError) as error:
+            self.recorder.frame_callback = None
             if self._live:
                 self._live.cancel()
                 self._live = None
@@ -1397,6 +1408,7 @@ class TurboWhisper:
         self.toggle_action.setText("Start Recording")
         self._update_icons(recording=False)
 
+        self.recorder.frame_callback = None
         if self._live:
             self._live.cancel()
             self._live = None
@@ -1445,6 +1457,8 @@ class TurboWhisper:
                 live.cancel()
             self._on_transcription_error("Recording interrupted. Check your microphone and retry.")
             return
+        finally:
+            self.recorder.frame_callback = None
         if self.recorder.overflows:
             self.tray.showMessage(
                 "Turbo Whisper",
@@ -1641,6 +1655,7 @@ class TurboWhisper:
             self.hotkey_manager.stop()
         if self.integration_server:
             self.integration_server.stop()
+        self.recorder.frame_callback = None
         if self._live:
             self._live.cancel()
         if self._queue:

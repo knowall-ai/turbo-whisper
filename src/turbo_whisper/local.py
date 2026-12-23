@@ -15,12 +15,16 @@ class LocalWhisperClient:
         self._model_settings = None
         self._lock = threading.Lock()
 
-    def transcribe_sync(self, audio_data: bytes) -> str:
+    def transcribe_sync(self, audio_data: bytes, *, cancelled=None) -> str:
         if not audio_data:
             raise WhisperAPIError("No audio was recorded")
         # Serialize model loading and inference.
         with self._lock:
+            if cancelled is not None and cancelled.is_set():
+                return ""
             self._load_model()
+            if cancelled is not None and cancelled.is_set():
+                return ""
             try:
                 segments, _ = self._model.transcribe(
                     io.BytesIO(audio_data),
@@ -29,7 +33,12 @@ class LocalWhisperClient:
                     vad_filter=True,
                 )
                 # faster-whisper performs inference while this generator is consumed.
-                return "".join(segment.text for segment in segments).strip()
+                parts = []
+                for segment in segments:
+                    if cancelled is not None and cancelled.is_set():
+                        return ""
+                    parts.append(segment.text)
+                return "".join(parts).strip()
             except Exception as exc:
                 raise WhisperAPIError(
                     "Local transcription failed. Check the recording and model/device settings."

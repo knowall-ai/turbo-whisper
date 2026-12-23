@@ -14,7 +14,9 @@ class PhraseTranscriber:
     PAUSE_SECONDS = 0.6
     QUIET_RMS = 0.004
 
-    def __init__(self, client, sample_rate, channels, on_phrase, on_complete, on_error):
+    def __init__(
+        self, client, sample_rate, channels, on_phrase, on_complete, on_error, language="en"
+    ):
         self.client = client
         self.sample_rate = sample_rate
         self.channels = channels
@@ -27,7 +29,11 @@ class PhraseTranscriber:
         self._quiet_frames = 0
         self._has_sound = False
         self._finished = False
-        self._cancelled = False
+        self._cancelled = threading.Event()
+        self._busy = False
+        self._separator = (
+            "" if language.lower().replace("_", "-").split("-")[0] in ("ja", "zh") else " "
+        )
         self._text = []
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -39,8 +45,10 @@ class PhraseTranscriber:
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
         quiet = float(np.sqrt(np.mean(samples * samples))) < self.QUIET_RMS
         with self._condition:
-            if self._cancelled or self._finished:
+            if self._cancelled.is_set() or self._finished:
                 return
+            if not self._pending:
+                self._condition.notify()
             self._pending.extend(pcm)
             if quiet:
                 self._quiet_frames += len(pcm) // (2 * self.channels)
@@ -61,9 +69,11 @@ class PhraseTranscriber:
 
     def cancel(self):
         with self._condition:
-            self._cancelled = True
+            self._cancelled.set()
             self._pending.clear()
+            self._text.clear()
             self._condition.notify()
+            return self._busy
 
     def _wav(self, pcm):
         output = io.BytesIO()
@@ -74,44 +84,64 @@ class PhraseTranscriber:
 
     def _run(self):
         try:
-            with self._condition:
-                if self._cancelled:
-                    return
-            self.client.prepare_live()
-            while True:
-                with self._condition:
-                    self._condition.wait_for(
-                        lambda: self._cancelled or self._finished or self._boundary
-                    )
-                    if self._cancelled:
-                        return
-                    length = len(self._pending) if self._finished else self._boundary
-                    pcm = bytes(self._pending[:length])
-                    del self._pending[:length]
-                    self._boundary = 0
-                    finished = self._finished
-                # After an endpoint, an exactly-zero final tail contains no
-                # speech. Re-inferencing it can hallucinate an extra word.
-                # The recorder still retains it; never filter low-volume PCM.
-                zero_tail = finished and self._text and not any(pcm)
-                if pcm and not zero_tail:
-                    text = self.client.transcribe_live_sync(self._wav(pcm)).strip()
-                    with self._condition:
-                        if self._cancelled:
-                            return
-                    if text:
-                        self._text.append(text)
-                        self.on_phrase(text)
-                if finished:
-                    self.on_complete(" ".join(self._text))
-                    return
+            self._transcribe()
         except Exception as exc:
             with self._condition:
-                if self._cancelled:
-                    return
-            self.on_error(
-                str(exc) if isinstance(exc, WhisperAPIError) else "Local live transcription failed"
+                self._finished = True
+                self._busy = False
+                self._pending.clear()
+                self._text.clear()
+                if not self._cancelled.is_set():
+                    self.on_error(
+                        str(exc)
+                        if isinstance(exc, WhisperAPIError)
+                        else "Local live transcription failed"
+                    )
+        finally:
+            # Drop the adapter promptly even if a callback references the worker.
+            self.client = None
+
+    def _transcribe(self):
+        with self._condition:
+            # No native work for a failed microphone start.
+            self._condition.wait_for(
+                lambda: self._pending or self._finished or self._cancelled.is_set()
             )
+            if self._cancelled.is_set():
+                return
+            self._busy = True
+        self.client.prepare()
+        while True:
+            with self._condition:
+                self._busy = False
+                self._condition.wait_for(
+                    lambda: self._cancelled.is_set() or self._finished or self._boundary
+                )
+                if self._cancelled.is_set():
+                    return
+                length = len(self._pending) if self._finished else self._boundary
+                pcm = bytes(self._pending[:length])
+                del self._pending[:length]
+                self._boundary = 0
+                finished = self._finished
+                # Skip only digital silence after an already recognised phrase.
+                infer = bool(pcm) and not (finished and self._text and not any(pcm))
+                self._busy = infer
+            text = ""
+            if infer:
+                text = self.client.transcribe_sync(
+                    self._wav(pcm), cancelled=self._cancelled
+                ).strip()
+            with self._condition:
+                self._busy = False
+                if self._cancelled.is_set():
+                    return
+                if text:
+                    self._text.append(text)
+                    self.on_phrase(text)
+                if finished:
+                    self.on_complete(self._separator.join(self._text))
+                    return
 
 
 class LiveRecording:
@@ -121,13 +151,15 @@ class LiveRecording:
         self.frames = 0
         self.text = ""
         self.error = None
+        self.client = client
         self.worker = PhraseTranscriber(
-            client,
+            client.live_backend(),
             config.sample_rate,
             config.channels,
             lambda phrase: None,
             self._complete,
             self._fail,
+            config.language,
         )
         self.worker.start()
 
@@ -138,14 +170,16 @@ class LiveRecording:
         self.error = error
 
     def result(self, wav):
-        # The recorder can drain additional PortAudio samples during stop.
-        # Forward that final suffix once, without reprocessing earlier frames.
+        # Defensively forward any final WAV samples missed by frame callbacks.
         try:
             self._flush(wav)
         except Exception:
             self.cancel()
             raise
-        self.worker.thread.join()
+        self.worker.thread.join(timeout=max(120, 2 * self.frames / self.worker.sample_rate))
+        if self.worker.thread.is_alive():
+            self.cancel()
+            raise WhisperAPIError("Live transcription timed out. Please retry.")
         if self.error:
             raise WhisperAPIError(self.error)
         return self.text
@@ -163,4 +197,7 @@ class LiveRecording:
         self.worker.feed(pcm)
 
     def cancel(self):
-        self.worker.cancel()
+        backend = self.worker.client
+        if self.worker.cancel() and backend is not None:
+            self.client.retire_live(backend, self.worker.thread)
+        self.text = ""
