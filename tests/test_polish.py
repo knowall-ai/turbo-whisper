@@ -56,6 +56,14 @@ def test_standalone_fragment_never_reaches_rewriter():
         ("She is ready.", "She was ready."),
         ("Please send it. Keep a copy.", "Please send it."),
         ("The cost is $40.", "The cost is €40."),
+        ("Range 5–10.", "Range 5 10."),
+        ("Height 5′.", "Height 5."),
+        ("Value –5.", "Value 5."),
+        ("Value -5.", "Value 5."),
+        ("Value 50%.", "Value 50."),
+        ("Value 1/2.", "Value 1 2."),
+        ("Value 3.5.", "Value 3,5."),
+        ("At 10:30.", "At 10 30."),
         ("Maya 🙂 is ready.", "Maya is ready."),
         ("Did Maya approve it?", "Maya did approve it."),
     ],
@@ -136,5 +144,35 @@ def test_review_does_not_change_original_or_history(monkeypatch):
     dialog.polish.click()
     app.processEvents()
     assert dialog.draft.toPlainText() == "She goes home."
+    dialog.draft.undo()
+    assert dialog.draft.toPlainText() == source
     assert dialog.original.toPlainText() == config.history[0]["text"] == source
     dialog.reject()
+
+
+@pytest.mark.parametrize("ending", [" ", "\n", "\n\n "])
+def test_trailing_whitespace_cannot_erase_a_draft(ending):
+    requests = []
+    text = "She go home." + ending
+    result = polisher([{"incomplete": True}], requests).polish(text)
+    assert result.text == text
+    data = json.loads(requests[0]["messages"][1]["content"])
+    assert data["final_sentence"] == "She go home."
+
+
+def test_trailing_whitespace_keeps_the_incomplete_tail():
+    result = polisher([{"incomplete": True}, {"text": "She goes home."}], []).polish(
+        "She go home. Because it rains.\n"
+    )
+    assert result.text == "She goes home. Because it rains.\n"
+    assert result.incomplete_tail == "Because it rains.\n"
+
+
+@pytest.mark.parametrize("text", ["Thanks 🙂", "(see below)"])
+def test_no_extra_stop_after_symbols(text):
+    result = polisher([{"incomplete": False}, {"text": text}], []).polish(text)
+    assert result.text == text
+
+
+def test_endpoint_keeps_explicit_zero_port():
+    assert local_endpoint("http://localhost:0/v1") == "http://127.0.0.1:0/v1"

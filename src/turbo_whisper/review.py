@@ -113,7 +113,11 @@ class ClipReview(QDialog):
         threading.Thread(target=run, daemon=True).start()
 
     def _show_result(self, result):
-        self.draft.setPlainText(result.text)
+        # Keep user edits recoverable with Undo, even after a successful correction.
+        if result.text.strip() and result.text != self.draft.toPlainText():
+            cursor = self.draft.textCursor()
+            cursor.select(cursor.SelectionType.Document)
+            cursor.insertText(result.text)
         self.status.setText(result.message)
         self._busy(False)
 
