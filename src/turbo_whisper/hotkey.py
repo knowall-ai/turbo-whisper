@@ -9,14 +9,7 @@ from typing import Callable
 
 
 def is_wayland() -> bool:
-    """Check if running on Wayland.
-
-    Note: We default to pynput (X11) because it works on Wayland via XWayland.
-    The xdg-desktop-portal GlobalShortcuts is experimental and doesn't work
-    reliably on all desktop environments (e.g., KDE Plasma).
-
-    Set TURBO_WHISPER_USE_PORTAL=1 to try the portal backend.
-    """
+    """Detect Wayland sessions even when the app itself uses XWayland."""
     return os.getenv("XDG_SESSION_TYPE") == "wayland" or bool(os.getenv("WAYLAND_DISPLAY"))
 
 
@@ -368,9 +361,11 @@ class HotkeyManager:
         # Clear character keys
         if char := self._character(key):
             if self.callback is None and char not in self.hotkey_chars:
+                # With no extra key down, an unexpected release can be the
+                # shortcut itself after a modifier change (e.g. Shift+1).
+                if not self._char_down:
+                    self.current_chars.clear()
                 self._char_down = False
-                # A modifier change can change the character on key-up.
-                self.current_chars.clear()
                 return
             self.current_chars.discard(char)
         else:

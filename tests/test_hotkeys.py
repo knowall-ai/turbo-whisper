@@ -60,3 +60,25 @@ def test_no_evdev_keyboard_rejects_backend():
 
     with patch.object(EvdevHotkeyManager, "_find_keyboards"), pytest.raises(OSError):
         EvdevHotkeyManager(["super", "k"], Mock())
+
+
+def test_releasing_an_extra_letter_does_not_end_combo_hold():
+    manager = HotkeyManager.__new__(HotkeyManager)
+    manager._keyboard = Mock()
+    manager._keyboard.KeyCode = type("KeyCode", (), {})
+    key = manager._keyboard.Key
+    key.ctrl_r.char = None
+    manager.hotkey_combo = {key.ctrl, manager._keyboard.KeyCode()}
+    manager.hotkey_chars = {"w"}
+    manager.current_keys, manager.current_chars = set(), set()
+    manager.callback = None
+    manager._char_down = False
+    manager._on_press(key.ctrl_r)
+    manager._on_press(Mock(char="w"))
+    assert manager.hold_state("combo") == (True, False, False)
+    manager._on_press(Mock(char="x"))
+    assert manager.hold_state("combo") == (True, True, False)
+    manager._on_release(Mock(char="x"))
+    assert manager.hold_state("combo") == (True, False, False)
+    manager._on_release(Mock(char="w"))
+    assert manager.hold_state("combo") == (False, False, False)

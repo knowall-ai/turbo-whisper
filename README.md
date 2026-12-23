@@ -222,7 +222,9 @@ settings live separately so older releases can still load your main config.
 | `show_focused_window` | false | Show the initial window title in the tray tooltip during recording. Titles can include private information. This does not lock the destination. |
 
 On X11 the app tries xdotool first. The Linux evdev typing fallback assumes
-a US QWERTY layout. On Wayland, if the app cannot use uinput, it offers
+a US QWERTY layout. Letter shortcuts using evdev also follow physical US
+key positions, which may have different labels on your keyboard.
+On Wayland, if the app cannot use uinput, it offers
 clipboard paste when copying is enabled. Set `copy_to_clipboard` to `false`
 to keep dictation off the clipboard even if typing fails. On macOS, reading
 window titles may trigger an Automation permission prompt.
