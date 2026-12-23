@@ -54,6 +54,9 @@ This mode requires the in-process model and never sends partial audio to an API.
 Add `"rapid_recordings": true` to options.json and restart. This works with
 the API and offline engines. Up to 20 results can be pending. Results are
 processed in recording order. Once two recordings overlap, retrieve the
-whole batch from Recent Clips. Automatic typing and clipboard changes resume
+whole batch from Recent Clips. Identical results stay separate. A batch cannot
+exceed `history_max`, so set it to at least 2 for overlapping recordings.
+If saving fails, copy any **Unsaved** entries before quitting. They are held
+only in memory. Automatic typing and clipboard changes resume
 with the first recording after the batch finishes. Wait for all results before
 quitting. Pending recordings are held in memory and discarded on quit.

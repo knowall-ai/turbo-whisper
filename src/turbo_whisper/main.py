@@ -117,6 +117,7 @@ class RecordingWindow(QWidget):
     def __init__(self, config: Config):
         super().__init__()
         self.config = config
+        self.unsaved_clips: list[str] = []
         # Keep new shortcut preferences out of the legacy JSON schema.
         self.shortcuts = QSettings(
             str(config.get_config_path().with_name("shortcuts.ini")), QSettings.Format.IniFormat
@@ -899,7 +900,7 @@ class RecordingWindow(QWidget):
     def _refresh_history(self) -> None:
         """Refresh the history list from config."""
         self.history_list.clear()
-        for entry in self.config.history:
+        for index, entry in enumerate([*self.unsaved_clips, *self.config.history]):
             # Handle both old (string) and new (dict) formats
             if isinstance(entry, dict):
                 text = entry.get("text", "")
@@ -911,7 +912,7 @@ class RecordingWindow(QWidget):
                 audio_file = ""
 
             # Format timestamp for display (date and time)
-            time_str = ""
+            time_str = "Unsaved  " if index < len(self.unsaved_clips) else ""
             if timestamp:
                 try:
                     dt = datetime.fromisoformat(timestamp)
@@ -1118,6 +1119,7 @@ class TurboWhisper:
         self._processing = False
         self._queue = SerialWorker() if self.config.options.rapid_recordings is True else None
         self._pending = 0
+        self._batch_size = 0
         self._overlap = False
 
         # Connect signals
@@ -1315,6 +1317,15 @@ class TurboWhisper:
             self.tray.showMessage("Turbo Whisper", "20 clips pending. Wait for a result.")
             return
 
+        # Overlapping clips have no safe automatic typing destination. Reserve
+        # room for the entire batch, including results already delivered.
+        if self._processing and self._batch_size >= self.config.history_max:
+            self._held_recording = False
+            self.tray.showMessage(
+                "Turbo Whisper", "Recent Clips cannot hold another clip. Wait for this batch."
+            )
+            return
+
         if self.window.settings_panel.isVisible():
             self.window._toggle_settings()
         self.window.hide()
@@ -1343,6 +1354,9 @@ class TurboWhisper:
         # Once capture overlaps another clip, no delayed result owns focus.
         if self._processing:
             self._overlap = True
+            self._batch_size += 1
+        else:
+            self._batch_size = 1
         self.is_recording = True
         self.toggle_action.setText("Stop Recording")
         self.cancel_action.setVisible(True)
@@ -1391,6 +1405,7 @@ class TurboWhisper:
             self.recorder.stop()
         except Exception:
             self.tray.showMessage("Turbo Whisper", "Microphone disconnected while cancelling.")
+        self._batch_size -= 1
         if not self._pending:
             self._overlap = False
             self.orb.hide()
@@ -1438,13 +1453,13 @@ class TurboWhisper:
             )
 
         # Keep each recording with its own request. Only persist clips with text.
-        store_recording = self.config.store_recordings
+        store_recording = self.config.store_recordings and self.config.history_max > 0
         recorded_at = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
 
         def transcribe():
             text = live.result(audio_data) if live else self.client.transcribe_sync(audio_data)
             audio_filename = None
-            if text and store_recording and audio_data:
+            if text and text.strip() and store_recording and audio_data:
                 try:
                     path = self.config.get_recordings_dir() / f"{recorded_at}.wav"
                     # AudioRecorder.stop() already returns a complete WAV.
@@ -1529,21 +1544,34 @@ class TurboWhisper:
             self._finish_processing()
 
     def _deliver_text(self, text: str, audio_filename: str | None) -> None:
-        if text:
-            # Save to history (with audio file if available)
+        if text and text.strip():
             try:
-                self.config.add_to_history(text, audio_file=audio_filename)
-                self.window._refresh_history()
+                if self._overlap and self.config.history_max < 1:
+                    raise OSError("History disabled")
+                self.config.add_to_history(
+                    text, audio_file=audio_filename, keep_duplicates=self._overlap
+                )
             except OSError:
+                # A WAV outside the saved history would escape retention cleanup.
+                if audio_filename:
+                    try:
+                        (self.config.get_recordings_dir() / audio_filename).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                self.window.unsaved_clips.insert(0, text)
+                self.window._refresh_history()
                 self.tray.showMessage(
                     "Turbo Whisper",
-                    "Could not save this clip to Recent Clips.",
+                    "Could not save. Copy the unsaved text from Recent Clips before quitting.",
                     QSystemTrayIcon.MessageIcon.Warning,
                 )
-
-            if self._overlap:
-                self.tray.showMessage("Turbo Whisper", "Overlapping dictation in Recent Clips.")
-                return
+                if self._overlap:
+                    return
+            else:
+                self.window._refresh_history()
+                if self._overlap:
+                    self.tray.showMessage("Turbo Whisper", "Overlapping dictation in Recent Clips.")
+                    return
 
             # Copy to clipboard
             allow_copy = self.config.copy_to_clipboard is True
@@ -1579,6 +1607,7 @@ class TurboWhisper:
                     2000,
                 )
         else:
+            self._batch_size -= 1
             self.tray.showMessage(
                 "Turbo Whisper",
                 "No speech detected",
@@ -1596,6 +1625,7 @@ class TurboWhisper:
 
     def _on_transcription_error(self, error: str) -> None:
         """Handle transcription error."""
+        self._batch_size -= 1
         self._finish_processing()
         self.tray.showMessage(
             "Turbo Whisper - Error",

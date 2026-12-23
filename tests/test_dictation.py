@@ -16,6 +16,7 @@ class DictationTests(unittest.TestCase):
             app = Mock()
             app._live = app._queue = None
             app._pending = 0
+            app.config.history_max = 20
             app.config.store_recordings = True
             app.config.get_recordings_dir.return_value = Path(folder)
             app.recorder.stop.return_value = b"recorded WAV"

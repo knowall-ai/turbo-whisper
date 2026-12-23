@@ -140,6 +140,7 @@ class HoldTests(unittest.TestCase):
         self.addCleanup(app.orb.hide)
         self.addCleanup(app.window.hide)
         app._queue = None
+        app._batch_size = 0
         app._pending = 0
         app._overlap = False
         app.hotkey_manager = None
@@ -323,6 +324,97 @@ class HoldTests(unittest.TestCase):
             self.assertFalse(app.orb.isVisible())
             app.typer.type_text.assert_not_called()
             app.typer.copy_to_clipboard.assert_not_called()
+
+    def test_history_must_have_room_for_entire_overlap_batch(self):
+        for limit in (0, 1, 2):
+            with self.subTest(limit=limit):
+                app = self.make_app()
+                app._queue = Mock()
+                app.config.history_max = limit
+                app._start_hold()
+                app._release_hold()
+                if limit == 2:
+                    app._start_hold()
+                    app._on_transcription_complete("first", None)
+                    app._release_hold()
+                app.recorder.start.reset_mock()
+                app._start_hold()
+                app.recorder.start.assert_not_called()
+                self.assertFalse(app._held_recording)
+                self.assertFalse(app.is_recording)
+
+    def test_overlapping_identical_phrases_keep_both_recordings(self):
+        app = self.make_app()
+        app._overlap = True
+        folder = app.config.get_config_path().parent
+        with patch.object(app.config, "get_recordings_dir", return_value=folder):
+            for name in ("first.wav", "second.wav"):
+                (folder / name).write_bytes(b"synthetic")
+                app._deliver_text("Same phrase", name)
+            saved = Config.load().history
+            self.assertEqual([x["audio_file"] for x in saved], ["second.wav", "first.wav"])
+            self.assertTrue(all((folder / item["audio_file"]).exists() for item in saved))
+
+    def test_failed_overlap_save_is_recoverable_without_automatic_clipboard_access(self):
+        app = self.make_app()
+        app._overlap = True
+        app.config.history_max = 1
+        app.config.copy_to_clipboard = True
+        folder = app.config.get_config_path().parent
+        with patch.object(app.config, "get_recordings_dir", return_value=folder):
+            (folder / "old.wav").write_bytes(b"old")
+            (folder / "new.wav").write_bytes(b"new")
+            app.config.add_to_history("Previous", "old.wav")
+            with patch.object(app.config, "save", side_effect=OSError("disk full")):
+                app._deliver_text("Recover me", "new.wav")
+            self.assertTrue((folder / "old.wav").exists())
+            self.assertFalse((folder / "new.wav").exists())
+        self.assertEqual(app.config.history, Config.load().history)
+        self.assertEqual(app.window.unsaved_clips, ["Recover me"])
+        self.assertEqual(app.window.history_list.count(), 2)
+        app.tray.showMessage.assert_called_once()
+        self.assertIn("before quitting", app.tray.showMessage.call_args.args[1])
+        app.typer.type_text.assert_not_called()
+        app.typer.copy_to_clipboard.assert_not_called()
+
+    def test_single_failed_save_still_types_and_removes_untracked_audio(self):
+        app = self.make_app()
+        folder = app.config.get_config_path().parent
+        (folder / "new.wav").write_bytes(b"new")
+        with (
+            patch.object(app.config, "get_recordings_dir", return_value=folder),
+            patch.object(app.config, "save", side_effect=OSError("disk full")),
+        ):
+            app._deliver_text("Recover me", "new.wav")
+        self.assertFalse((folder / "new.wav").exists())
+        self.assertEqual(app.window.unsaved_clips, ["Recover me"])
+        app.typer.type_text.assert_called_once_with("Recover me")
+
+    def test_empty_or_failed_results_release_the_history_slot(self):
+        for error in (True, False):
+            with self.subTest(error=error):
+                app = self.make_app()
+                app._queue = Mock()
+                app.config.history_max = 2
+                app._start_hold()
+                app._release_hold()
+                app._start_hold()
+                if error:
+                    app._on_transcription_error("Unavailable")
+                else:
+                    app._on_transcription_complete("", None)
+                app._release_hold()
+                app._start_hold()
+                self.assertTrue(app.is_recording)
+
+    def test_disabled_history_does_not_report_overlap_success(self):
+        app = self.make_app()
+        app.config.history_max = 0
+        app._overlap = True
+        app._deliver_text("Keep me", None)
+        self.assertEqual(app.window.unsaved_clips, ["Keep me"])
+        self.assertEqual(app.config.history, [])
+        self.assertIn("Could not save", app.tray.showMessage.call_args.args[1])
 
     def test_queue_limit_refuses_capture_before_microphone_start(self):
         app = self.make_app()

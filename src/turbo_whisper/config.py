@@ -128,54 +128,40 @@ class Config:
         recordings_dir.mkdir(parents=True, exist_ok=True)
         return recordings_dir
 
-    def add_to_history(self, text: str, audio_file: str | None = None) -> None:
-        """Add a transcription to history.
-
-        Args:
-            text: The transcribed text
-            audio_file: Optional filename of the WAV recording
-        """
-        if text and text.strip():
-            # Remove if already exists (move to top) and delete old audio
-            for i, entry in enumerate(self.history):
-                entry_text = entry["text"] if isinstance(entry, dict) else entry
-                if entry_text == text:
-                    # Delete old audio file if it exists
-                    old_audio = entry.get("audio_file") if isinstance(entry, dict) else None
-                    if old_audio:
-                        old_path = self.get_recordings_dir() / old_audio
-                        if old_path.exists():
-                            old_path.unlink()
-                    self.history.pop(i)
+    def add_to_history(
+        self, text: str, audio_file: str | None = None, *, keep_duplicates: bool = False
+    ) -> None:
+        """Commit the new history before deleting audio from displaced entries."""
+        if not text or not text.strip():
+            return
+        previous = self.history
+        entries = previous.copy()
+        removed = []
+        if not keep_duplicates:
+            for i, item in enumerate(entries):
+                if (item.get("text") if isinstance(item, dict) else item) == text:
+                    removed.append(entries.pop(i))
                     break
-            # Add to front with timestamp
-            entry: HistoryEntry = {
-                "text": text,
-                "timestamp": datetime.now().isoformat(),
-            }
-            if audio_file:
-                entry["audio_file"] = audio_file
-            self.history.insert(0, entry)
-            # Trim to max size and clean up old recordings
-            self._cleanup_old_recordings()
+
+        entry: HistoryEntry = {"text": text, "timestamp": datetime.now().isoformat()}
+        if audio_file:
+            entry["audio_file"] = audio_file
+        entries.insert(0, entry)
+        limit = max(0, self.history_max)
+        removed.extend(entries[limit:])
+        self.history = entries[:limit]
+        try:
             self.save()
+        except OSError:
+            self.history = previous
+            raise
 
-    def _cleanup_old_recordings(self) -> None:
-        """Remove old recordings beyond history_max limit."""
-        # Get entries that will be removed
-        removed_entries = self.history[self.history_max :]
-        self.history = self.history[: self.history_max]
-
-        # Delete audio files for removed entries
-        recordings_dir = self.get_recordings_dir()
-        for entry in removed_entries:
-            if isinstance(entry, dict) and entry.get("audio_file"):
-                audio_path = recordings_dir / entry["audio_file"]
-                if audio_path.exists():
-                    try:
-                        audio_path.unlink()
-                    except OSError:
-                        pass  # Ignore errors deleting files
+        for item in removed:
+            if isinstance(item, dict) and item.get("audio_file"):
+                try:
+                    (self.get_recordings_dir() / item["audio_file"]).unlink(missing_ok=True)
+                except OSError:
+                    pass  # The history update already succeeded.
 
     @classmethod
     def get_config_path(cls) -> Path:
