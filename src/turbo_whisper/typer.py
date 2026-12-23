@@ -11,11 +11,14 @@ SYSTEM = platform.system()
 class Typer:
     """Types text into the currently focused window."""
 
-    def __init__(self, typing_delay_ms: int = 5):
+    def __init__(self, typing_delay_ms: int = 5, paste_mode: bool = False,
+                 paste_hotkey: list[str] | None = None):
         self.system = SYSTEM
         self._uinput = None
         self._evdev_available = False
         self._typing_delay = typing_delay_ms / 1000.0  # Convert to seconds
+        self.paste_mode = paste_mode is True
+        self.paste_hotkey = paste_hotkey or ["ctrl", "v"]
 
         if self.system == "Linux":
             self._setup_linux()
@@ -195,6 +198,24 @@ class Typer:
 
         wayland = os.getenv("XDG_SESSION_TYPE") == "wayland" or bool(os.getenv("WAYLAND_DISPLAY"))
         if not wayland and os.getenv("DISPLAY") and shutil.which("xdotool"):
+            if (self.paste_mode and self.paste_hotkey in (["ctrl", "v"], ["ctrl", "shift", "v"])
+                    and shutil.which("xclip")):
+                try:
+                    subprocess.run(
+                        ["xclip", "-selection", "clipboard", "-i"],
+                        input=text.encode(), check=True, timeout=5,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    pass  # No paste attempted. Safe to type instead.
+                else:
+                    try:
+                        subprocess.run(
+                            ["xdotool", "key", "--clearmodifiers", "+".join(self.paste_hotkey)],
+                            check=True, timeout=5,
+                        )
+                        return True
+                    except (OSError, subprocess.SubprocessError):
+                        return False
             # Read text via stdin. This also handles leading dashes and keeps
             # private transcripts out of process listings.
             try:
@@ -217,7 +238,7 @@ class Typer:
         if wayland:
             return False
 
-        # Fallback to PyAutoGUI (works on X11)
+        # Fallback to PyAutoGUI
         try:
             import pyautogui
 
