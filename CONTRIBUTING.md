@@ -44,3 +44,35 @@ See `CLAUDE.md` for the module layout, how to kill stray instances, and the `sg 
 ## Reporting security issues
 
 Please do not open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md).
+
+## Continuous integration
+
+For a reviewable PR, write a descriptive title, explain the change, add a
+**Test plan for QA** section and include a screenshot or recording. For a
+change without visual evidence, include a sentence beginning with
+`No visible change because ` explaining why. The PR template includes these
+sections. Draft and bot PRs still run the code checks.
+
+The `ci-ok` check combines workflow lint, Gitleaks, packaging, Ruff, Black
+and tests of the built wheel. Linux runs Python 3.10, 3.12 and 3.14 plus
+isolated X11 tests. Windows and macOS use Python 3.12. Failure reports and
+tested distributions are available from the Actions run for seven days.
+
+To check on Linux with PortAudio headers installed, run the following.
+
+```bash
+uv sync --locked --python 3.14 --extra dev --extra linux
+uv run --no-sync ruff check src tests tools
+uv run --no-sync black --check src tests tools
+QT_QPA_PLATFORM=offscreen uv run --no-sync python -m pytest -q
+TURBO_WHISPER_TEST_X11=1 xvfb-run -a uv run --no-sync python -m pytest -q tests/test_x11_integration.py
+uv build --python 3.14
+uv run --no-sync python tools/check_distributions.py
+```
+
+For a release, first merge the version bump to main. Push a matching
+`vX.Y.Z` tag on that history. The tag reruns CI, verifies the version and
+stages a draft GitHub release containing the tested wheel, source distribution
+and SHA256SUMS. Review the release notes, checksums and build attestations
+before manually publishing the draft. This workflow does not publish to PyPI,
+AUR or a PPA.
