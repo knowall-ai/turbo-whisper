@@ -37,7 +37,8 @@ class WhisperClient:
                     self._local_client = LocalWhisperClient(self.config)
                 return self._local_client
         raise WhisperAPIError(
-            "Check transcription_backend in options.json and config.json. No audio sent."
+            "Check option names in options.json and transcription_backend in both settings files. "
+            "No audio sent."
         )
 
     def prepare_live(self):

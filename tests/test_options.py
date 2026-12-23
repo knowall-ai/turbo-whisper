@@ -57,11 +57,12 @@ def test_unknown_fields_survive_a_private_atomic_save(tmp_path):
             assert path.stat().st_mode & 0o077 == 0
 
 
-def test_local_profile_never_sends_dictation_to_remote(tmp_path):
+@pytest.mark.parametrize("key", ["transcription_backend", "transcription-backend"])
+def test_local_profile_never_sends_dictation_to_remote(tmp_path, key):
     from turbo_whisper.api import WhisperAPIError
 
     path = tmp_path / "config.json"
-    path.write_text('{"transcription_backend":"whisper_cpp"}')
+    path.write_text(json.dumps({key: "whisper_cpp"}))
     with patch.object(Config, "get_config_path", return_value=path), patch("httpx.Client") as post:
         with pytest.raises(WhisperAPIError, match="No audio sent"):
             WhisperClient(Config.load()).transcribe_sync(b"sample")
@@ -85,3 +86,31 @@ def test_save_preserves_config_symlink(tmp_path):
         Config(api_key="saved").save()
     assert path.is_symlink()
     assert json.loads(target.read_text())["api_key"] == "saved"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"push_to_talk": True, "transcription_timeout": 60},
+        {"transcription_backend": "api", "local_model": "saved-model"},
+    ],
+)
+def test_valid_api_profiles_still_send_one_request(tmp_path, values):
+    (tmp_path / "options.json").write_text(json.dumps(values))
+    with (
+        patch.object(Config, "get_config_path", return_value=tmp_path / "config.json"),
+        patch("httpx.Client") as client,
+    ):
+        post = client.return_value.__enter__.return_value.post
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {"text": "Test"}
+        assert WhisperClient(Config.load()).transcribe_sync(b"sample") == "Test"
+        post.assert_called_once()
+
+
+def test_unknown_option_keeps_valid_shortcuts_but_blocks_uploads(tmp_path):
+    (tmp_path / "options.json").write_text('{"push_to_talk":true,"future_key":1}')
+    with patch.object(Config, "get_config_path", return_value=tmp_path / "config.json"):
+        config = Config.load()
+        assert config.options.push_to_talk is True
+        assert not config.uses_remote_api()
