@@ -435,7 +435,9 @@ class RecordingWindow(QWidget):
         model_row.addWidget(self.model_input)
         self.test_btn = QPushButton("Test")
         self.test_btn.setToolTip(
-            "Send a short synthetic speech sample using these settings. "
+            "Test the selected offline model with a bundled sample."
+            if not self.config.uses_remote_api()
+            else "Send a short synthetic speech sample using these settings. "
             "Does not record your microphone or save changes."
         )
         self.test_btn.setStyleSheet("""
