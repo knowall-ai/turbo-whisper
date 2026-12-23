@@ -187,23 +187,41 @@ def test_release_delivers_one_result_with_drained_final_samples():
     [
         ("ja", ["今日は", "晴れです。"], "今日は晴れです。"),
         ("zh-CN", ["今天", "晴天。"], "今天晴天。"),
+        ("yue", ["你好", "世界"], "你好世界"),
+        ("th", ["สวัสดี", "ครับ"], "สวัสดีครับ"),
         ("en", ["Hello", "again."], "Hello again."),
     ],
 )
-def test_join_paused_phrases_in_the_configured_language(language, phrases, expected):
-    from turbo_whisper.config import Config
+@pytest.mark.parametrize("configured", [True, False])
+def test_join_paused_phrases(language, phrases, expected, configured):
+    from types import SimpleNamespace
+
+    from turbo_whisper.api import WhisperClient
+    from turbo_whisper.config import Config, Options
     from turbo_whisper.live import LiveRecording
 
-    client = Mock()
+    config = Config(
+        language=language if configured else "", options=Options(transcription_backend="local")
+    )
+    client = WhisperClient(config)
+    backend = client.live_backend()
+    backend._load_model = Mock()
+    backend._model = Mock()
+    backend._model.transcribe.side_effect = [
+        ([SimpleNamespace(text=text)], SimpleNamespace(language=language.split("-")[0]))
+        for text in phrases
+    ]
     first = threading.Event()
-    client.live_backend.return_value.transcribe_sync.side_effect = phrases
-    recording = LiveRecording(client, Config(language=language))
+    recording = LiveRecording(client, config)
     recording.worker.on_phrase = lambda text: first.set()
     speech, pause = pcm(5000, 0.3), pcm(0, 0.65)
     recording.feed(speech)
     recording.feed(pause)
     assert first.wait(2)
     assert recording.result(recording.worker._wav(speech + pause + speech)) == expected
+    assert backend._model.transcribe.call_args.kwargs["language"] == (
+        language if configured else None
+    )
 
 
 def test_cancel_discards_already_recognized_text():
