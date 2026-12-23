@@ -834,9 +834,11 @@ class RecordingWindow(QWidget):
             else:
                 self.api_test_finished.emit(
                     True,
-                    "Sample transcribed successfully"
-                    if config.uses_remote_api()
-                    else "Offline sample transcribed successfully",
+                    (
+                        "Sample transcribed successfully"
+                        if config.uses_remote_api()
+                        else "Offline sample transcribed successfully"
+                    ),
                 )
 
         threading.Thread(target=run_test, daemon=True).start()
