@@ -5,7 +5,8 @@ Add one example to `options.json` beside `config.json` and restart.
 
 ## faster-whisper
 
-Run `uv run --with-requirements requirements-local.txt turbo-whisper`.
+Install uv and clone the repository. From the checkout root, run
+`uv run --with-requirements requirements-local.txt turbo-whisper`.
 Supply an existing CTranslate2 model directory including tokenizer.json and model.bin.
 The default device is CPU with int8 computation.
 
@@ -15,7 +16,9 @@ The default device is CPU with int8 computation.
 
 ## whisper.cpp
 
-Install whisper-cli and supply your existing GGML model. The CLI uses mono
+Use whisper-cli v1.9.6 or newer with your existing GGML model. GPU mode
+requires a build supporting `--device`. CPU mode omits the device flag.
+The CLI uses mono
 16 kHz PCM and a private temporary directory. CPU is the default.
 Set `whisper_cpp_use_gpu` and `whisper_cpp_require_gpu` to true to require GPU initialization.
 
@@ -24,6 +27,9 @@ Set `whisper_cpp_use_gpu` and `whisper_cpp_require_gpu` to true to require GPU i
 ```
 
 Click **Test** to transcribe the sample with the selected backend.
-Local errors never retry on the remote API. Removing options.json or reverting
-to a release without these features restores API mode. Review the saved endpoint
-before downgrading an offline-only installation.
+Local errors never retry on the remote API. To deliberately resume remote
+transcription, verify the endpoint first and set `transcription_backend` to
+`api` in options.json. If an older fork stored a local `transcription_backend`
+in config.json, remove that legacy field too. Restart after editing.
+An older release may ignore offline settings and send audio to the saved endpoint.
+Review the saved endpoint before downgrading an offline-only installation.

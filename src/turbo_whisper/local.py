@@ -29,7 +29,7 @@ class LocalWhisperClient:
                     vad_filter=True,
                 )
                 # faster-whisper performs inference while this generator is consumed.
-                return " ".join(segment.text.strip() for segment in segments).strip()
+                return "".join(segment.text for segment in segments).strip()
             except Exception as exc:
                 raise WhisperAPIError(
                     "Local transcription failed. Check the recording and model/device settings."
