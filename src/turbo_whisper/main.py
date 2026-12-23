@@ -55,7 +55,6 @@ from .icons import (
     get_tray_icon,
 )
 from .recorder import AudioRecorder
-from .review import ClipReview
 from .typer import Typer
 from .waveform import DictationOrb, WaveformWidget
 from .window import WindowDetector
@@ -150,8 +149,7 @@ class RecordingWindow(QWidget):
         # Main container with rounded corners and purple gradient
         container = QWidget(self)
         container.setObjectName("container")
-        container.setStyleSheet(
-            """
+        container.setStyleSheet("""
             #container {
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:1,
@@ -162,8 +160,7 @@ class RecordingWindow(QWidget):
                 border-radius: 12px;
                 border: 1px solid #4a3070;
             }
-        """
-        )
+        """)
 
         # Use a stacked layout - waveform behind, controls on top
         from PyQt6.QtWidgets import QFrame
@@ -196,12 +193,10 @@ class RecordingWindow(QWidget):
         status_layout.setContentsMargins(4, 0, 4, 0)
 
         self.status_label = QLabel("Listening...")
-        self.status_label.setStyleSheet(
-            """
+        self.status_label.setStyleSheet("""
             color: #888;
             font-size: 11px;
-        """
-        )
+        """)
         status_layout.addWidget(self.status_label)
 
         status_layout.addStretch()
@@ -271,8 +266,7 @@ class RecordingWindow(QWidget):
         self.settings_btn.setIcon(get_chevron_down_icon(20, "#84cc16"))
         self.settings_btn.setFixedSize(40, 28)
         self.settings_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Prevent SPACE triggering
-        self.settings_btn.setStyleSheet(
-            """
+        self.settings_btn.setStyleSheet("""
             QPushButton {
                 background: rgba(132, 204, 22, 0.1);
                 border: 1px solid rgba(132, 204, 22, 0.3);
@@ -281,15 +275,13 @@ class RecordingWindow(QWidget):
             QPushButton:hover {
                 background: rgba(132, 204, 22, 0.2);
             }
-        """
-        )
+        """)
         self.settings_btn.clicked.connect(self._toggle_settings)
         layout.addWidget(self.settings_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
         # Collapsible settings panel
         self.settings_panel = QWidget()
-        self.settings_panel.setStyleSheet(
-            """
+        self.settings_panel.setStyleSheet("""
             QWidget {
                 background-color: rgba(0, 0, 0, 0.3);
                 border-radius: 8px;
@@ -317,8 +309,7 @@ class RecordingWindow(QWidget):
                 margin: -4px 0;
                 border-radius: 7px;
             }
-        """
-        )
+        """)
         settings_layout = QVBoxLayout(self.settings_panel)
         settings_layout.setContentsMargins(12, 8, 12, 8)
         settings_layout.setSpacing(8)
@@ -332,8 +323,7 @@ class RecordingWindow(QWidget):
         self.url_copy_btn.setIcon(get_copy_icon(16, "#888888"))
         self.url_copy_btn.setFixedSize(28, 28)
         self.url_copy_btn.setToolTip("Copy to clipboard")
-        self.url_copy_btn.setStyleSheet(
-            """
+        self.url_copy_btn.setStyleSheet("""
             QPushButton {
                 background-color: rgba(255, 255, 255, 0.1);
                 border: 1px solid rgba(255, 255, 255, 0.1);
@@ -343,8 +333,7 @@ class RecordingWindow(QWidget):
                 background-color: rgba(132, 204, 22, 0.2);
                 border-color: rgba(132, 204, 22, 0.3);
             }
-        """
-        )
+        """)
         self.url_copy_btn.clicked.connect(
             lambda: self._copy_to_clipboard(self.api_url_input.text(), self.url_copy_btn)
         )
@@ -364,8 +353,7 @@ class RecordingWindow(QWidget):
         self.api_key_input.setPlaceholderText("sk-...")
         self.api_key_input.textChanged.connect(self._on_api_key_changed)
         # Style to ensure asterisks show clearly
-        self.api_key_input.setStyleSheet(
-            """
+        self.api_key_input.setStyleSheet("""
             QLineEdit {
                 background-color: rgba(255, 255, 255, 0.1);
                 border: 1px solid #4a3070;
@@ -375,15 +363,13 @@ class RecordingWindow(QWidget):
                 font-size: 12px;
                 font-family: monospace;
             }
-        """
-        )
+        """)
         # Eye icon button for show/hide
         self.key_visible_btn = QPushButton()
         self.key_visible_btn.setIcon(get_eye_icon(16, "#888888"))
         self.key_visible_btn.setFixedSize(28, 28)
         self.key_visible_btn.setToolTip("Show/hide API key")
-        self.key_visible_btn.setStyleSheet(
-            """
+        self.key_visible_btn.setStyleSheet("""
             QPushButton {
                 background-color: rgba(255, 255, 255, 0.1);
                 border: 1px solid rgba(255, 255, 255, 0.1);
@@ -393,16 +379,14 @@ class RecordingWindow(QWidget):
                 background-color: rgba(132, 204, 22, 0.2);
                 border-color: rgba(132, 204, 22, 0.3);
             }
-        """
-        )
+        """)
         self.key_visible_btn.clicked.connect(self._toggle_key_visibility)
         # Copy icon button
         self.key_copy_btn = QPushButton()
         self.key_copy_btn.setIcon(get_copy_icon(16, "#888888"))
         self.key_copy_btn.setFixedSize(28, 28)
         self.key_copy_btn.setToolTip("Copy to clipboard")
-        self.key_copy_btn.setStyleSheet(
-            """
+        self.key_copy_btn.setStyleSheet("""
             QPushButton {
                 background-color: rgba(255, 255, 255, 0.1);
                 border: 1px solid rgba(255, 255, 255, 0.1);
@@ -412,8 +396,7 @@ class RecordingWindow(QWidget):
                 background-color: rgba(132, 204, 22, 0.2);
                 border-color: rgba(132, 204, 22, 0.3);
             }
-        """
-        )
+        """)
         self.key_copy_btn.clicked.connect(
             lambda: self._copy_to_clipboard(self._actual_api_key, self.key_copy_btn)
         )
@@ -462,8 +445,7 @@ class RecordingWindow(QWidget):
         # Microphone selection
         mic_label = QLabel("Microphone")
         self.mic_combo = QComboBox()
-        self.mic_combo.setStyleSheet(
-            """
+        self.mic_combo.setStyleSheet("""
             QComboBox {
                 background-color: rgba(255, 255, 255, 0.1);
                 border: 1px solid #4a3070;
@@ -488,8 +470,7 @@ class RecordingWindow(QWidget):
                 color: #fff;
                 selection-background-color: rgba(132, 204, 22, 0.3);
             }
-        """
-        )
+        """)
         self._populate_mic_dropdown()
         settings_layout.addWidget(mic_label)
         settings_layout.addWidget(self.mic_combo)
@@ -528,8 +509,7 @@ class RecordingWindow(QWidget):
         self.history_list.setMaximumHeight(320)  # ~10 items at 32px each
         self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.history_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.history_list.setStyleSheet(
-            """
+        self.history_list.setStyleSheet("""
             QListWidget {
                 background-color: rgba(255, 255, 255, 0.05);
                 border: 1px solid #4a3070;
@@ -544,8 +524,7 @@ class RecordingWindow(QWidget):
             QListWidget::item:hover {
                 background-color: rgba(132, 204, 22, 0.1);
             }
-        """
-        )
+        """)
         self._refresh_history()
         settings_layout.addWidget(self.history_list)
 
@@ -564,8 +543,7 @@ class RecordingWindow(QWidget):
 
         # Save button - at the bottom, vibrant green
         self.save_btn = QPushButton("Save Settings")
-        self.save_btn.setStyleSheet(
-            """
+        self.save_btn.setStyleSheet("""
             QPushButton {
                 background-color: #84cc16;
                 color: #000;
@@ -578,8 +556,7 @@ class RecordingWindow(QWidget):
             QPushButton:hover {
                 background-color: #9ae62a;
             }
-        """
-        )
+        """)
         self.save_btn.clicked.connect(self._save_settings)
         settings_layout.addWidget(self.save_btn)
 
@@ -954,8 +931,7 @@ class RecordingWindow(QWidget):
             copy_btn.setIcon(get_copy_icon(14, "#888"))
             copy_btn.setFixedSize(24, 24)
             copy_btn.setToolTip("Copy to clipboard")
-            copy_btn.setStyleSheet(
-                """
+            copy_btn.setStyleSheet("""
                 QPushButton {
                     background: transparent;
                     border: none;
@@ -964,8 +940,7 @@ class RecordingWindow(QWidget):
                 QPushButton:hover {
                     background: rgba(132, 204, 22, 0.2);
                 }
-            """
-            )
+            """)
             copy_btn.clicked.connect(lambda checked, t=text: self._copy_history_item(t))
             layout.addWidget(copy_btn)
 
@@ -975,8 +950,7 @@ class RecordingWindow(QWidget):
                 play_btn.setIcon(get_play_icon(14, "#888"))
                 play_btn.setFixedSize(24, 24)
                 play_btn.setToolTip("Play recording")
-                play_btn.setStyleSheet(
-                    """
+                play_btn.setStyleSheet("""
                     QPushButton {
                         background: transparent;
                         border: none;
@@ -985,8 +959,7 @@ class RecordingWindow(QWidget):
                     QPushButton:hover {
                         background: rgba(132, 204, 22, 0.2);
                     }
-                """
-                )
+                """)
                 play_btn.clicked.connect(
                     lambda checked, f=audio_file, b=play_btn: self._play_audio(f, b)
                 )
@@ -999,6 +972,8 @@ class RecordingWindow(QWidget):
             self.history_list.setItemWidget(item, widget)
 
     def _review_clip(self, text: str) -> None:
+        from .review import ClipReview
+
         dialog = ClipReview(self.config, text, self)
         dialog.exec()
         dialog.deleteLater()
@@ -1205,8 +1180,10 @@ class TurboWhisper:
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         """Handle tray icon clicks."""
         # Trigger = left click, DoubleClick = double click
-        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
-                      QSystemTrayIcon.ActivationReason.DoubleClick):
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
             self._show_window()
 
     def _update_icons(self, recording: bool) -> None:
