@@ -110,6 +110,7 @@ def test_cpu_mode_disables_gpu_and_needs_no_gpu_initialization(cpp):
     runner.side_effect = cpu
     assert WhisperClient(config).transcribe_sync(wav()) == "Hello, world."
     assert "-ng" in runner.call_args.args[0]
+    assert "-dev" not in runner.call_args.args[0]
 
 
 def test_inconsistent_gpu_requirement_is_rejected_before_starting(cpp):
@@ -215,3 +216,17 @@ def test_native_cli_process_contract_and_cleanup(tmp_path):
         )
     )
     assert WhisperClient(config).transcribe_sync(wav()) == "A native process result."
+
+
+def test_reject_failed_gpu_after_attempt(cpp):
+    config, runner = cpp
+    runner.side_effect = None
+    runner.return_value = subprocess.CompletedProcess(
+        [],
+        0,
+        "",
+        "whisper_backend_init_gpu: using Vulkan0 backend\n"
+        "whisper_backend_init_gpu: failed to initialize Vulkan0 backend",
+    )
+    with pytest.raises(WhisperAPIError, match="CPU fallback was rejected"):
+        WhisperClient(config).transcribe_sync(wav())
