@@ -44,7 +44,10 @@
 |Check if another instance is running: `pgrep -af turbo`. Kill stale instances. Verify hotkey in config matches what you're pressing.
 
 |**Transcription API errors**
-|Verify API URL and key in settings. For self-hosted whisper, ensure the server is running. Check network connectivity.
+|Click *Test* in Settings to transcribe a short synthetic sample before saving. For authentication errors, check the API key. For a timeout, check the host, port and network route. If a self-hosted server disconnects while loading a model, check its logs and try a smaller model such as `Systran/faster-whisper-base`.
+
+|**The server works locally but the app cannot connect from another computer**
+|If the service listens only on the server's loopback interface, use a local SSH tunnel. For example, run `ssh -N -L 127.0.0.1:18100:127.0.0.1:8100 user@server` on the computer running Turbo Whisper. While the tunnel is active, test `http://127.0.0.1:18100/v1/audio/transcriptions`. Adjust the SSH destination and ports for your server.
 
 |**Slow recording start**
 |First recording may be slow due to model loading on the API side. Subsequent recordings should be faster. Consider using a local whisper server for lower latency.

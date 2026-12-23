@@ -35,6 +35,7 @@ class Config:
     # API settings
     api_url: str = "https://whisper.weeksfamily.me/v1/audio/transcriptions"
     api_key: str = ""
+    api_model: str = "whisper-1"
 
     # Hotkey settings (using pynput key names)
     # Default: F8 on Windows (Alt+Space conflicts with window menu)

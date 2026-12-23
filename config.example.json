@@ -1,6 +1,7 @@
 {
   "api_url": "https://api.openai.com/v1/audio/transcriptions",
   "api_key": "sk-your-api-key-here",
+  "api_model": "whisper-1",
   "hotkey": ["alt", "space"],
   "sample_rate": 16000,
   "channels": 1,

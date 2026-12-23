@@ -6,6 +6,8 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
+from importlib.resources import files
 
 # Platform-specific imports for single-instance locking
 if sys.platform == "win32":
@@ -100,6 +102,7 @@ class RecordingWindow(QWidget):
 
     # Signal emitted when ESC is pressed to cancel
     cancel_requested = pyqtSignal()
+    api_test_finished = pyqtSignal(bool, str)
 
     def __init__(self, config: Config):
         super().__init__()
@@ -365,6 +368,42 @@ class RecordingWindow(QWidget):
         settings_layout.addWidget(key_label)
         settings_layout.addLayout(key_row)
 
+        model_header = QHBoxLayout()
+        model_header.addWidget(QLabel("Model"))
+        self.test_result = QLabel()
+        self.test_result.setTextFormat(Qt.TextFormat.PlainText)
+        model_header.addWidget(self.test_result, 1, Qt.AlignmentFlag.AlignRight)
+        settings_layout.addLayout(model_header)
+
+        model_row = QHBoxLayout()
+        self.model_input = QLineEdit(self.config.api_model)
+        self.model_input.setPlaceholderText("whisper-1")
+        model_row.addWidget(self.model_input)
+        self.test_btn = QPushButton("Test")
+        self.test_btn.setToolTip(
+            "Send a short synthetic speech sample using these settings. "
+            "Does not record your microphone or save changes."
+        )
+        self.test_btn.setStyleSheet("""
+            QPushButton {
+                color: #a3e635;
+                background-color: rgba(132, 204, 22, 0.1);
+                border: 1px solid rgba(132, 204, 22, 0.4);
+                border-radius: 4px;
+                padding: 6px 16px;
+                font-size: 11px;
+                font-weight: bold;
+            }
+            QPushButton:hover { background-color: rgba(132, 204, 22, 0.2); }
+            QPushButton:disabled { color: #aaa; }
+        """)
+        self.test_btn.clicked.connect(self._test_api)
+        self.api_test_finished.connect(self._show_api_test_result)
+        for field in (self.api_url_input, self.api_key_input, self.model_input):
+            field.textChanged.connect(self._clear_api_test)
+        model_row.addWidget(self.test_btn)
+        settings_layout.addLayout(model_row)
+
         # Microphone selection
         mic_label = QLabel("Microphone")
         self.mic_combo = QComboBox()
@@ -431,7 +470,7 @@ class RecordingWindow(QWidget):
         settings_layout.addWidget(history_label)
 
         self.history_list = QListWidget()
-        self.history_list.setMinimumHeight(200)
+        self.history_list.setMinimumHeight(140)
         self.history_list.setMaximumHeight(320)  # ~10 items at 32px each
         self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.history_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -737,10 +776,53 @@ class RecordingWindow(QWidget):
                     self.mic_combo.setCurrentIndex(i)
                     break
 
+    def _apply_api_settings(self, config: Config) -> None:
+        config.api_url = self.api_url_input.text().strip()
+        config.api_key = self._actual_api_key.strip()
+        config.api_model = self.model_input.text().strip() or "whisper-1"
+
+    def _clear_api_test(self) -> None:
+        self._test_current = False
+        self.test_result.clear()
+
+    def _test_api(self) -> None:
+        """Test the draft settings independently of recording and auto-typing."""
+        config = replace(self.config, language="en")
+        self._apply_api_settings(config)
+        self._test_current = True
+        self.test_btn.setEnabled(False)
+        self.test_btn.setText("Testing…")
+        self.test_result.setStyleSheet("color: #ccc;")
+        self.test_result.setText("Transcribing sample…")
+
+        def run_test():
+            try:
+                # Synthesized with Flite (slt voice): "Testing one, two, three."
+                sample = files("turbo_whisper").joinpath("test-phrase.wav").read_bytes()
+                text = WhisperClient(config).transcribe_sync(sample)
+                if not text:
+                    raise WhisperAPIError("The server returned an empty transcript")
+            except WhisperAPIError as e:
+                self.api_test_finished.emit(False, str(e))
+            except Exception:
+                self.api_test_finished.emit(False, "Could not run the transcription test")
+            else:
+                self.api_test_finished.emit(True, "Sample transcribed successfully")
+
+        threading.Thread(target=run_test, daemon=True).start()
+
+    def _show_api_test_result(self, success: bool, message: str) -> None:
+        self.test_btn.setEnabled(True)
+        self.test_btn.setText("Test")
+        # Ignore a reply for settings that were edited while the request was in flight.
+        if self._test_current:
+            color = "#a3e635" if success else "#fca5a5"
+            self.test_result.setStyleSheet(f"color: {color};")
+            self.test_result.setText(message)
+
     def _save_settings(self) -> None:
         """Save settings to config."""
-        self.config.api_url = self.api_url_input.text()
-        self.config.api_key = self._actual_api_key  # Use the actual stored key
+        self._apply_api_settings(self.config)
         # Save selected microphone
         self.config.input_device_index = self.mic_combo.currentData()
         self.config.input_device_name = self.mic_combo.currentText()

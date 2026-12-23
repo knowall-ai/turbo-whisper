@@ -195,6 +195,7 @@ Create `~/.config/turbo-whisper/config.json` (Linux/macOS) or `%APPDATA%\turbo-w
 {
   "api_url": "https://api.openai.com/v1/audio/transcriptions",
   "api_key": "sk-your-api-key",
+  "api_model": "whisper-1",
   "hotkey": ["ctrl", "shift", "space"],
   "language": "en",
   "auto_paste": true,
@@ -206,6 +207,12 @@ Create `~/.config/turbo-whisper/config.json` (Linux/macOS) or `%APPDATA%\turbo-w
 ```
 
 ### API Endpoints
+
+Open Settings and enter the transcription URL, API key (if required), and model.
+Click **Test** to send a short synthetic recording of “Testing one, two, three”
+using the values on screen. This makes a real transcription request, which a
+hosted provider may bill. It leaves the microphone, clipboard, and Recent Clips
+untouched. Click **Save Settings** to use those values for dictation.
 
 **OpenAI API:**
 ```json
@@ -219,7 +226,8 @@ Create `~/.config/turbo-whisper/config.json` (Linux/macOS) or `%APPDATA%\turbo-w
 ```json
 {
   "api_url": "http://your-server:8000/v1/audio/transcriptions",
-  "api_key": ""
+  "api_key": "",
+  "api_model": "Systran/faster-whisper-base"
 }
 ```
 
